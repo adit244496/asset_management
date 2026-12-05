@@ -31,3 +31,46 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Software matching an expired one: renew it, or add as new. */
+.renew-choice {
+  margin: 14px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--warning, #c98a1b);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+
+.renew-choice-error {
+  border-color: var(--critical);
+}
+
+.renew-choice-head {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.renew-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 6px;
+}
+
+.renew-choice-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.renew-choice-option input {
+  margin-top: 2px;
+}
+
+.renew-choice-option strong {
+  color: var(--text-primary);
+}

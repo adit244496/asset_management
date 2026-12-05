@@ -21,6 +21,10 @@ export const SEED_OPTIONS = {
 export const COLUMNS = [
   { key: 'srl', label: 'Srl No.', type: 'text', group: 'identification', required: false, filterType: 'text', sortType: 'number', width: 70, scannable: true, headerAliases: ['srl', 'sl', 's.no', 'sno', 'sl no', 'serial number', 'serial no', 'licence key', 'license key', 'product key'] },
 
+  // An asset's Windows activation key: a secret, shown masked (XXXX) and
+  // revealed with the eye button. 25 letters/digits + 4 hyphens = 29 characters.
+  { key: 'windowsKey', label: 'Windows Activation Key', type: 'text', group: 'identification', required: false, filterType: 'text', width: 250, onlyIn: ASSET, maxLength: 255, secret: true, headerAliases: ['windows activation key', 'windows key', 'win key', 'windows product key', 'activation key', 'os key'] },
+
   { key: 'assetId', label: 'Asset ID', type: 'text', group: 'identification', required: false, filterType: 'text', width: 110, generated: true, headerAliases: ['asset id', 'assetid', 'amb id', 'peripheral id', 'peripheralid'] },
 
   { key: 'sapId', label: 'SAP ID', type: 'text', group: 'identification', required: false, filterType: 'text', width: 110, maxLength: 12, digits: 12, headerAliases: ['sap id', 'sapid', 'sap', 'sap no', 'sap no.', 'sap number', 'sap asset id', 'sap asset no', 'sap asset number', 'sap code'] },
@@ -52,7 +56,9 @@ export const COLUMNS = [
   { key: 'comments', label: 'Comments', type: 'textarea', group: 'notes', required: false, filterType: 'text', width: 200, headerAliases: ['comments', 'comment', 'remarks'] },
 
   { key: 'linkedPeripheralsText', label: 'Linked Peripherals', type: 'text', group: 'identification', required: false, filterType: 'text', width: 220, generated: true, wide: true, onlyIn: ASSET, headerAliases: ['linked peripherals'] },
-  { key: 'linkedAssetText', label: 'Linked To', type: 'text', group: 'identification', required: false, filterType: 'text', width: 170, generated: true, onlyIn: PERIPHERAL, headerAliases: ['linked to', 'linked asset'] },
+  // A peripheral: the asset(s) it is linked to, and the user that asset is assigned to.
+  { key: 'linkedAssetText', label: 'Linked To', type: 'text', group: 'identification', required: false, filterType: 'text', width: 150, generated: true, onlyIn: PERIPHERAL, headerAliases: ['linked to', 'linked asset'] },
+  { key: 'linkedUserText', label: 'User', type: 'text', group: 'identification', required: false, filterType: 'text', width: 170, generated: true, onlyIn: PERIPHERAL, headerAliases: ['linked user', 'user of linked asset'] },
 
   { key: 'version', label: 'Version', type: 'text', group: 'identification', required: false, filterType: 'text', width: 110, onlyIn: SOFTWARE, maxLength: 100, headerAliases: ['version', 'software version', 'ver'] },
   { key: 'startDate', label: 'Start Date', type: 'date', group: 'procurement', required: false, filterType: 'date', width: 120, onlyIn: SOFTWARE, headerAliases: ['start date', 'licence start', 'license start', 'subscription start', 'start', 'valid from', 'activation date', 'activated on'] },
@@ -79,10 +85,25 @@ function relabel(columns, registerKey) {
     });
 }
 
+// The Report shows some columns next to another one, e.g. a peripheral's
+// Linked To right after its name, then the User of that asset.
+const REPORT_PLACEMENT = { [PERIPHERAL]: [['linkedAssetText', 'assetTag'], ['linkedUserText', 'linkedAssetText']] };
+
+function placeColumns(columns, registerKey) {
+  let out = columns;
+  (REPORT_PLACEMENT[registerKey] || []).forEach(([key, after]) => {
+    const col = out.find((c) => c.key === key);
+    if (!col || !out.some((c) => c.key === after)) return;
+    out = out.filter((c) => c.key !== key);
+    out.splice(out.findIndex((c) => c.key === after) + 1, 0, col);
+  });
+  return out;
+}
+
 const COLUMN_SETS = Object.fromEntries(
   REGISTER_KEYS.map((key) => [key, {
     all: relabel(COLUMNS, key),
-    report: relabel(REPORT_COLUMNS, key).filter((col) => !col.hiddenInReportFor?.includes(key)),
+    report: placeColumns(relabel(REPORT_COLUMNS, key).filter((col) => !col.hiddenInReportFor?.includes(key)), key),
     export: relabel(EXPORT_COLUMNS, key),
   }]),
 );
@@ -148,6 +169,10 @@ export const PERIPHERAL_SERIAL_RE = /^[A-Za-z0-9 -]+$/;
 const QUANTITY_RE = /^\d+(\.0+)?$/;
 const PRICE_RE = /^\d+(\.\d{1,2})?$/;
 export const cleanPrice = (v) => String(v ?? '').replace(/[\s,₹$€£]|rs\.?|inr/gi, '');
+
+// An asset's Windows activation key: plain text, saved as typed (any
+// characters) -- no format rule. At most what the column holds.
+export const WINDOWS_KEY_LENGTH = 255;
 
 // `original`: the record being edited. A SAP ID or PO number it already has is
 // left alone even if it predates the digits rule; a new or changed one is checked.
@@ -222,13 +247,12 @@ export function emptyAsset(registerKey = ASSET) {
   return out;
 }
 
-// A clone (Report Clone, Verification Clone, Submit & Clone) starts these
-// blank -- they belong to one device or one person. Everything else is
-// copied from the original, and every field of the cloned form is editable.
-export const CLONE_BLANK_KEYS = [
-  'srl', 'sapId', 'assetTag', 'description', 'user', 'email',
-  'warrantyEnd', 'insuranceEnd', 'assignedDate', 'linkedPeripheralsText', 'startDate',
-];
+// A clone (Report Clone, Verification Clone, Submit & Clone) copies EVERY
+// field of the original, and every field of the cloned form stays editable.
+// Only its linked peripherals are left out -- linking them to the clone would
+// take them off the original. (A serial / SAP ID copied as it is is refused
+// on save as a duplicate, so it has to be changed.)
+export const CLONE_BLANK_KEYS = ['linkedPeripheralsText'];
 
 const CLONE_BLANK = new Set(CLONE_BLANK_KEYS);
 

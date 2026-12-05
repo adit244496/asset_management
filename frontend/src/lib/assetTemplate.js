@@ -37,6 +37,7 @@ const TYPE_LABEL = {
 
 const EXAMPLE_VALUES = {
   srl: '5CG1234ABC',
+  windowsKey: 'ABCDE-12345-FGHIJ-67890-KLMNO',
   sapId: '100000012345',
   type: 'LAPTOP',
   assetTag: 'LTITSAMPLE',
@@ -105,6 +106,10 @@ export function templateFieldGuide(columns, optionsFor, registerKey = null) {
         + 'is not imported. Saved in capitals.'
         : 'Letters, numbers and hyphens only — a row with a space, / or any other symbol in it '
         + 'is not imported. Saved in capitals.');
+    }
+    if (col.key === 'windowsKey') {
+      notes.push('The Windows activation key, as you have it — any text. Optional. '
+        + 'Kept hidden (XXXX) in the app.');
     }
     if (col.key === 'quantity') {
       notes.push('How many seats or copies the licence covers, as a whole number. Optional.');

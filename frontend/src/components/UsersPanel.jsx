@@ -112,19 +112,9 @@ const UsersPanel = () => {
     }
   };
 
-  const handleDelete = async (u) => {
-    if (!window.confirm(`Delete user "${u.username}"? Their account will no longer be able to sign in.`)) return;
-    setBusyId(u.id);
-    try {
-      await api.delete(`/users/${encodeURIComponent(u.id)}`);
-      setBanner({ text: `User "${u.username}" deleted.`, kind: 'success' });
-      await load();
-    } catch (err) {
-      setBanner({ text: errorMessage(err, 'Could not delete user.'), kind: 'error' });
-    } finally {
-      setBusyId(null);
-    }
-  };
+  // Deleting a user removes the record for good -- a superadmin only, who
+  // confirms with their own password (ClearAllUsersModal, for one user).
+  const [deleting, setDeleting] = useState(null);
 
   return (
     <>
@@ -256,17 +246,19 @@ const UsersPanel = () => {
                     >
                       {u.isActive ? <UserX size={13} /> : <UserCheck size={13} />}
                     </button>
-                    <button
-                      type="button"
-                      className="icon-btn icon-btn-danger"
-                      disabled={isSelf || !manageable || busyId === u.id}
-                      title={isSelf ? "You can't delete your own account"
-                        : (!manageable ? noRights : 'Delete')}
-                      aria-label="Delete"
-                      onClick={() => handleDelete(u)}
-                    >
-                      <Trash2 size={13} />
-                    </button>
+                    {isSuperadmin && (
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn-danger"
+                        disabled={isSelf || busyId === u.id}
+                        title={isSelf ? "You can't delete your own account"
+                          : 'Delete permanently (asks for your password)'}
+                        aria-label="Delete permanently"
+                        onClick={() => setDeleting(u)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
                   </td>
                 </tr>
               );
@@ -293,6 +285,19 @@ const UsersPanel = () => {
                 + `${r.unchanged} already up to date, ${r.skipped.length} skipped.`,
               kind: r.skipped.length ? 'info' : 'success',
             });
+            load();
+          }}
+        />
+      )}
+
+      {deleting && (
+        <ClearAllUsersModal
+          target={deleting}
+          people={users}
+          onClose={() => setDeleting(null)}
+          onCleared={(message) => {
+            setDeleting(null);
+            setBanner({ text: message, kind: 'success' });
             load();
           }}
         />

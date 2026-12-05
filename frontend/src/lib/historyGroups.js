@@ -4,6 +4,8 @@ export const LINK_LABELS = {
   linkedPeripherals: 'Linked peripherals',
   linkedAsset: 'Linked to',
   movedFrom: 'Moved from',
+  renewal: 'Renewed with',
+  renewalReminder: 'Daily renewal reminder',
 };
 
 export const RETIRED_LABELS = {
@@ -13,6 +15,58 @@ export const RETIRED_LABELS = {
 export function fieldLabel(key, register) {
   if (!key) return '';
   return LINK_LABELS[key] || byKeyFor(key, register)?.label || RETIRED_LABELS[key] || key;
+}
+
+// A peripheral's comments after untagging: "<its comment>, Untagged Because:
+// <why>" -- one reason at a time; untagging again edits it. Same rule as the
+// server (crud.split_untag_comment / join_untag_comment).
+export const UNTAG_MARKER = 'Untagged Because:';
+const UNTAG_SPLIT = /\s*,?\s*untagged because:\s*/i;
+
+export function splitUntagComment(text) {
+  const raw = (text ?? '').toString().trim();
+  const at = raw.search(UNTAG_SPLIT);
+  if (at < 0) return { base: raw, reason: null };
+  const marker = raw.slice(at).match(UNTAG_SPLIT)[0];
+  return {
+    base: raw.slice(0, at).trim().replace(/,+$/, '').trim(),
+    reason: raw.slice(at + marker.length).trim(),
+  };
+}
+
+export function joinUntagComment(base, reason) {
+  const b = (base ?? '').toString().trim().replace(/,+$/, '').trim();
+  const r = (reason ?? '').toString().trim();
+  if (!r) return b;
+  return b ? `${b}, ${UNTAG_MARKER} ${r}` : `${UNTAG_MARKER} ${r}`;
+}
+
+// Only the untag reason set or changed (the comment itself kept): the reason.
+export function untagReasonChange(oldValue, newValue) {
+  const before = splitUntagComment(oldValue);
+  const after = splitUntagComment(newValue);
+  return after.reason && after.base === before.base && after.reason !== before.reason
+    ? after.reason : null;
+}
+
+// A comment added after the existing ones: just the part that was added.
+// null when the comments were otherwise changed.
+export function addedComment(oldValue, newValue) {
+  const before = (oldValue ?? '').toString().trim();
+  const after = (newValue ?? '').toString().trim();
+  if (!after || after === before || !after.startsWith(before)) return null;
+  const added = after.slice(before.length).replace(/^[\s,]+/, '').trim();
+  return added || null;
+}
+
+// How a comments change reads: { label, text } for an untag reason or an
+// added comment; null for any other change (shown old -> new).
+export function commentChange(event) {
+  if (event?.field !== 'comments') return null;
+  const reason = untagReasonChange(event.oldValue, event.newValue);
+  if (reason) return { label: 'Untagged because', text: reason };
+  const added = addedComment(event.oldValue, event.newValue);
+  return added ? { label: 'Comment added', text: added } : null;
 }
 
 const KIND_BY_GROUP = {
@@ -138,6 +192,15 @@ export function groupHeadline(group) {
   if (split) return `Moved here from ${split.oldValue} — ${split.newValue}`;
   const bySap = group.kind === 'verified' && group.events.find((e) => e.field === 'sapId');
   if (bySap) return `Into the register without verification — it has SAP ID ${bySap.newValue}`;
+  const comment = group.events.length === 1 && commentChange(group.events[0]);
+  if (comment) return comment.label;
+  // An expired software overwritten by a verified renewal entry.
+  const renewal = group.events.find((e) => e.field === 'renewal');
+  if (renewal) {
+    return String(renewal.newValue || '').startsWith('renewed ')
+      ? `Merged into ${renewal.newValue.slice(8)} (renewal)`
+      : `Renewed with ${renewal.newValue || 'a new entry'}`;
+  }
   return HEADLINES[group.kind] || group.action || 'Changed';
 }
 

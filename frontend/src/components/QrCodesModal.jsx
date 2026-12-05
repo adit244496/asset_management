@@ -1,9 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Printer, QrCode, X } from 'lucide-react';
 import api, { errorMessage } from '../api';
 import { useAssets } from '../context/AssetsContext';
 import { pathOf, registerOf } from '../lib/registers';
 import './QrCodesModal.css';
+
+// One page of the sticker roll: width x height, holding LABELS_PER_PAGE
+// labels one under the other (QrCodesModal.css sizes them to match).
+const LABEL_PAGE = '29mm 90.3mm';
+const LABELS_PER_PAGE = 3;
+
+const pagesOf = (list) => {
+  const pages = [];
+  for (let i = 0; i < list.length; i += LABELS_PER_PAGE) pages.push(list.slice(i, i + LABELS_PER_PAGE));
+  return pages;
+};
 
 const QrLabelText = ({ item }) => (
   <div className="qr-label-text">
@@ -40,6 +52,28 @@ const QrCodesModal = ({ ids, onClose, register = null }) => {
 
   const total = items?.length || 0;
   const current = items?.[index] || null;
+
+  // Printed three labels to a page of the sticker roll (29 x 90.3 mm), one
+  // under the other. `toPrint`: all of them, or just one.
+  const [toPrint, setToPrint] = useState(null);
+  const printLabels = async (list) => {
+    setToPrint(list);
+    await new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+    // The label page size only while these print -- added last, so it wins
+    // over the other printouts' page rules, and taken away after.
+    const pageSize = document.createElement('style');
+    pageSize.textContent = `@page { size: ${LABEL_PAGE}; margin: 0; }`;
+    document.head.appendChild(pageSize);
+    const done = () => {
+      document.body.classList.remove('qr-printing');
+      pageSize.remove();
+      setToPrint(null);
+      window.removeEventListener('afterprint', done);
+    };
+    window.addEventListener('afterprint', done);
+    document.body.classList.add('qr-printing');
+    window.print();
+  };
 
   const step = useCallback((delta) => {
     setIndex((i) => Math.min(Math.max(i + delta, 0), Math.max(total - 1, 0)));
@@ -108,21 +142,35 @@ const QrCodesModal = ({ ids, onClose, register = null }) => {
             disabled={index >= total - 1}>
             Next <ChevronRight size={14} />
           </button>
-          <button type="button" className="btn-primary qr-print" onClick={() => window.print()}
-            disabled={!total}>
-            <Printer size={14} /> Print all {total || ''}
+          {total > 1 && (
+            <button type="button" className="btn-secondary qr-print" onClick={() => printLabels([current])}
+              disabled={!current || Boolean(toPrint)} title="Print only the label shown">
+              <Printer size={14} /> Print this label
+            </button>
+          )}
+          <button type="button" className={`btn-primary${total > 1 ? '' : ' qr-print'}`}
+            onClick={() => printLabels(items)} disabled={!total || Boolean(toPrint)}
+            title="One label per page">
+            <Printer size={14} /> {total > 1 ? `Print all ${total}` : 'Print'}
           </button>
         </div>
       </div>
 
-      <div className="qr-print-sheet" aria-hidden="true">
-        {(items || []).map((it) => (
-          <div className="qr-label" key={it.assetPk}>
-            <img className="qr-image" src={it.svg} alt="" />
-            <QrLabelText item={it} />
-          </div>
-        ))}
-      </div>
+      {toPrint && createPortal(
+        <div className="qr-print-sheet" aria-hidden="true">
+          {pagesOf(toPrint).map((page) => (
+            <div className="qr-print-page" key={page[0].assetPk}>
+              {page.map((it) => (
+                <div className="qr-label" key={it.assetPk}>
+                  <img className="qr-image" src={it.svg} alt="" />
+                  <QrLabelText item={it} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>,
+        document.body,
+      )}
     </div>
   );
 };

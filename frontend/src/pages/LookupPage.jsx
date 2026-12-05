@@ -29,7 +29,7 @@ const MATCH_LABELS = {
 
 const LookupPage = () => {
   const { lookupAsset } = useAssets();
-  const { canEdit } = useAuth();
+  const { canEdit, canEditExpired } = useAuth();
   const navigate = useNavigate();
 
   const [text, setText] = useState('');
@@ -190,8 +190,8 @@ const LookupPage = () => {
             <div className="lookup-actions">
               {canEdit && (
                 <button type="button" className="btn-secondary" onClick={() => setEditing(one)}
-                  disabled={editLockedAsExpired(one)}
-                  title={editLockedAsExpired(one) ? EXPIRED_EDIT_NOTE : undefined}>
+                  disabled={editLockedAsExpired(one, one.register, canEditExpired)}
+                  title={editLockedAsExpired(one, one.register, canEditExpired) ? EXPIRED_EDIT_NOTE : undefined}>
                   <Pencil size={14} /> Edit
                 </button>
               )}

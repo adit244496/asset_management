@@ -126,6 +126,43 @@
   cursor: pointer;
 }
 
+/* Type > Peripherals: the restock threshold and the stock beside it. */
+.master-threshold {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.master-threshold-input {
+  width: 64px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.master-threshold-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.master-stock {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.master-stock.is-low {
+  color: var(--danger, #dc2626);
+  font-weight: 600;
+}
+
 /* Type: a type offered in both lists says so beside its name. */
 .master-both-tag {
   display: inline-block;

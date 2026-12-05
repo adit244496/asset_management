@@ -40,13 +40,14 @@ export function licenceExpired(asset, now = new Date()) {
   return days !== null && days < 0;
 }
 
-// An expired software in the register cannot be edited by anyone (the
-// server refuses it too: crud.software_expired). Entries still waiting in
-// Verification can be corrected.
-export const EXPIRED_EDIT_NOTE = 'Expired — its Renewal Date has passed, so it cannot be edited';
+// An expired software in the register is locked: only a superadmin or a
+// verifier may edit it (`mayEditExpired`, from useAuth().canEditExpired; the
+// server refuses everyone else too: crud.expired_locked_for). Entries still
+// waiting in Verification can be corrected.
+export const EXPIRED_EDIT_NOTE = 'Expired — its Renewal Date has passed, so only a superadmin or a verifier can edit it';
 
-export function editLockedAsExpired(record, registerKey = record?.register) {
-  if (registerKey !== 'software' || !record) return false;
+export function editLockedAsExpired(record, registerKey = record?.register, mayEditExpired = false) {
+  if (registerKey !== 'software' || !record || mayEditExpired) return false;
   if (record.verification === 'pending' || record.verification === 'rejected') return false;
   return licenceExpired(record);
 }

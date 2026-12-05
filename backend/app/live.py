@@ -78,6 +78,9 @@ READ_ONLY = frozenset(
         "notifications.resend",
         "admin_controls.test_connection",
         "softwares.reveal_serial",
+        "softwares.export_serials",
+        "assets.reveal_serial",
+        "assets.export_serials",
     }
 )
 

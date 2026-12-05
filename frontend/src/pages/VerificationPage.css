@@ -203,6 +203,11 @@ table.verify-table td .verify-note.is-was {
   font-style: italic;
 }
 
+table.verify-table td .verify-note.is-renewal {
+  color: var(--accent, var(--good));
+  font-weight: 600;
+}
+
 .verify-note-by {
   color: var(--text-muted);
 }

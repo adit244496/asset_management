@@ -35,8 +35,10 @@ ACTIVITY_HEADERS = ["When", "Who", "Area", "What happened", "Subject", "Outcome"
 
 PERIPHERAL_LABELS = {"assetId": "Peripheral ID", "type": "Peripheral Type",
                      "assetTag": "Peripheral Name"}
-LINK_COLUMNS = {registers.ASSETS: ("linkedPeripheralsText", "Linked Peripherals"),
-                registers.PERIPHERALS: ("linkedAssetText", "Linked To")}
+# Columns the Report adds that are not stored fields (before Availability).
+# A peripheral: the asset it is linked to, and that asset's user.
+LINK_COLUMNS = {registers.ASSETS: [("linkedPeripheralsText", "Linked Peripherals")],
+                registers.PERIPHERALS: [("linkedAssetText", "Linked To"), ("linkedUserText", "User")]}
 
 
 def _dash(value: Any) -> str:
@@ -69,13 +71,14 @@ def _csv(headers: list[str], rows: list[list[Any]]) -> bytes:
 
 def register_columns(register) -> list[tuple[str, str]]:
     keys = crud.fields_for(register)
-    link = LINK_COLUMNS.get(register)
-    if link and "availability" in keys:
-        keys.insert(keys.index("availability"), link[0])
+    links = dict(LINK_COLUMNS.get(register, []))
+    if links:
+        at = keys.index("availability") if "availability" in keys else len(keys)
+        keys[at:at] = list(links)
     out = []
     for key in keys:
-        if link and key == link[0]:
-            label = link[1]
+        if key in links:
+            label = links[key]
         elif register is registers.PERIPHERALS and key in PERIPHERAL_LABELS:
             label = PERIPHERAL_LABELS[key]
         else:
@@ -92,8 +95,9 @@ def register_dicts(db: Session, register, waiting: bool = False) -> list[dict]:
         # Notifications). Everywhere else they are masked.
         return [crud.asset_to_dict(s, reveal_serial=True) for s in items]
     if register is registers.ASSETS:
+        # The backup carries the real Windows activation keys too.
         links = crud.linked_peripherals_map(db, [a.id for a in items])
-        return [crud.asset_to_dict(a, links=links.get(a.id)) for a in items]
+        return [crud.asset_to_dict(a, links=links.get(a.id), reveal_serial=True) for a in items]
     on = crud.linked_assets_map(db, items)
     shared = crud.shared_type_names(db)
     return [crud.asset_to_dict(p, linked_to=on.get(p.id), shared=shared) for p in items]
@@ -133,16 +137,21 @@ def _yes_no(value: Any) -> str:
     return "Yes" if value else "No"
 
 
-def master_workbook(db: Session) -> tuple[bytes, dict]:
+def master_workbook(db: Session, accounts: Optional[list[list[Any]]] = None) -> tuple[bytes, dict]:
+    """The Master Data workbook. `accounts`: the sealed Accounts sheet
+    (master_reset.accounts_sheet) -- only in the backup made before Delete
+    master data, never in the export email."""
     items = crud.all_masters_snapshot(db)
     users = [crud.user_out_dict(u) for u in crud.list_users(db)]
     sheets = []
     for spec in MASTER_SPECS:
         types = spec.key == "type"
         header = [spec.label, "Description", "Active", "Order",
-                  *(["Shared", "Used for"] if types else []), "In use"]
+                  *(["Shared", "Used for", "Abbreviation", "Restock threshold"] if types else []), "In use"]
         rows = [[r["name"], r.get("description") or "", _yes_no(r.get("isActive")), r.get("sortOrder"),
-                 *([_yes_no(r.get("isShared")), type_codes.USE_LABELS.get(r.get("usedFor"), "Both")]
+                 *([_yes_no(r.get("isShared")), type_codes.USE_LABELS.get(r.get("usedFor"), "Both"),
+                    r.get("code") or "",
+                    "" if r.get("restockThreshold") is None else r.get("restockThreshold")]
                    if types else []), r.get("inUse")]
                 for r in items.get(spec.key, [])]
         sheets.append((spec.plural, [header, *rows], [28, 40] + [10] * (len(header) - 2), True))
@@ -151,11 +160,14 @@ def master_workbook(db: Session) -> tuple[bytes, dict]:
                                + [_yes_no(u.get("isActive"))]
                                for u in users]],
                    [26, 32, 22, 15, 14, 14, 14], True))
+    if accounts:
+        sheets.append(("Accounts", accounts, [22, 26, 30, 18, 14, 12, 8, 40], True))
     values = sum(len(v) for v in items.values())
     sheets.append(("About", [
         ["IT Asset Engine — Master Data"],
         ["Saved", now_ist().strftime(DAY_TIME)],
-        ["Why", "Part of the data export."],
+        ["Why", "Backup made before Delete master data -- it holds the sealed Accounts sheet; keep it private."
+         if accounts else "Part of the data export."],
         ["Values", values],
         ["Users", len(users)],
         [],
@@ -163,6 +175,9 @@ def master_workbook(db: Session) -> tuple[bytes, dict]:
          "choose Upload workbook."],
         ["Active and Shared take Yes or No. Order sets the dropdown order. In use is for reading only "
          "and is not uploaded."],
+        ["Types: Abbreviation (3 letters or digits, starting with a letter) starts new IDs -- it is "
+         "taken from the sheet only when a superadmin uploads it. Restock threshold applies to "
+         "peripheral types (blank = not watched)."],
         ["A value already in a list is updated to what the sheet says; a value not in the list is added; "
          "nothing is deleted."],
         ["Users: matched by Email ID. Someone already on file has Email ID, Location and Date of Joining "

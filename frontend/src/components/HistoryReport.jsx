@@ -1,5 +1,5 @@
 import { formatDateTime, formatIfDate } from '../lib/dates';
-import { composedChange, fieldLabel, groupHeadline } from '../lib/historyGroups';
+import { commentChange, composedChange, fieldLabel, groupHeadline } from '../lib/historyGroups';
 import './HistoryReport.css';
 
 const formatWhen = formatDateTime;
@@ -12,11 +12,15 @@ const val = (v) => {
 function linesFor(group, register) {
   const composed = composedChange(group);
   if (composed) return [{ label: '', from: composed.from, to: composed.to }];
-  return group.events.map((e) => ({
-    label: e.field ? fieldLabel(e.field, register) : '',
-    from: e.oldValue,
-    to: e.newValue,
-  }));
+  return group.events.map((e) => {
+    // The untag reason set, or a comment added: just that text.
+    const comment = commentChange(e);
+    return {
+      label: e.field ? fieldLabel(e.field, register) : '',
+      from: comment ? '' : e.oldValue,
+      to: comment ? comment.text : e.newValue,
+    };
+  });
 }
 
 const HistoryReport = ({ asset, groups, events, register, generatedBy }) => {

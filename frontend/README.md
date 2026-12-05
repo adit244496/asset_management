@@ -132,7 +132,6 @@ src/
     HistoryGroup.jsx   One entry in a trail -- one thing that happened,
                        however many rows the audit table recorded for it.
                        Shared by the panel and the full History page
-    BulkEditModal.jsx  Set the same value on many selected assets
     QrCodesModal.jsx   QR labels for a selection: one at a time, or a
                        printable sheet of all of them
     QrScanner.jsx      The device's own camera as a QR reader: owns the
@@ -253,7 +252,7 @@ comparing role strings:
 
 | Helper | True for | Hides, when false |
 |---|---|---|
-| `canWrite` | superadmin, admin | Data Entry (nav + route), row Edit / Clone, Edit selected, Bulk Upload, the Edit button on Find an Asset and the record page |
+| `canWrite` | superadmin, admin | Data Entry (nav + route), row Edit / Clone, Bulk Upload, the Edit button on Find an Asset and the record page |
 | `isAdmin` | superadmin, admin | Master Data, including its Users tab (nav + route), Scrap |
 | `isSuperadmin` | superadmin | the per-row **Restore**, "Clear all data", "Clear all users", the per-row **Delete permanently**, the Activity Log |
 
@@ -1425,21 +1424,12 @@ back as. It brings the asset back as the status it held when it was deleted;
 an asset deleted before the server started recording that has nothing to come
 back as, so the UI prompts rather than picking one.
 
-## Bulk edit (Report Section)
+## No bulk edit (Report Section)
 
-`BulkEditModal`, reached from the selection bar that already existed for the
-scan queue. Whatever is filled in is applied to every selected asset.
-
-**A blank box means "leave it alone."** There is no way to clear a field
-across a selection, deliberately — emptying Department on forty assets by
-tabbing past a box is far easier to do than to notice, and the single-asset
-editor can still clear one field on one asset. The server drops blanks for
-the same reason, so this isn't only a UI convention.
-
-Only the fields that genuinely change together are offered — status, type,
-department, company, user, email, the four location fields, warranty end and
-comments. **Srl No. is absent**: a serial identifies one device, and the
-scan queue exists for that job.
+"Edit selected" (setting the same values on several selected records at
+once) has been removed for assets, peripherals and softwares; each record is
+edited on its own. The selection bar keeps QR codes, History, Scan serial
+numbers and Scrap.
 
 ## Warranty / AMC and fleet age
 

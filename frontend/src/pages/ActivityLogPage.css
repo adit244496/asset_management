@@ -221,3 +221,18 @@ table.activity-table td.activity-what {
     min-width: 180px;
   }
 }
+
+/* Title on the left, Upload activity on the right. */
+.activity-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.activity-upload-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

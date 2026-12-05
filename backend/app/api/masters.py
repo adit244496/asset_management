@@ -1,6 +1,6 @@
 from flask import Blueprint, jsonify, request
 
-from app import activity, crud, type_codes
+from app import activity, crud, roles, type_codes
 from app.api.auth import require_admin, require_superadmin, token_required
 from app.database import get_db
 from app.masters import MASTER_SPECS, MASTERS, get_spec
@@ -10,7 +10,20 @@ bp = Blueprint("masters", __name__, url_prefix="/api/masters")
 MAX_BULK_ITEMS = 1000
 
 # What makes a Type: fixed once it is added (delete it and add it again).
-TYPE_FIXED_FIELDS = ("name", "code", "usedFor", "description", "sortOrder")
+# Its abbreviation is the exception: a superadmin may change it (new IDs use
+# the new one; IDs already given keep theirs).
+TYPE_FIXED_FIELDS = ("name", "usedFor", "description", "sortOrder")
+
+CODE_SUPERADMIN_ONLY = ("Only a superadmin can choose or change a type's abbreviation. Leave it "
+                        "blank and one is made up from the name (DES, then DE1 ...).")
+
+
+def _code_refused(current_user, data):
+    """A non-superadmin sending an abbreviation of their own: the refusal."""
+    if str(data.get("code") or "").strip() and current_user.role != roles.SUPERADMIN:
+        activity.note(summary="Refused: choose or change a type's abbreviation (superadmin only)")
+        return jsonify({"detail": CODE_SUPERADMIN_ONLY, "code": "code_superadmin_only"}), 403
+    return None
 
 
 def _truthy(value: str | None) -> bool:
@@ -98,6 +111,61 @@ def export_masters(current_user):
                         "users": _users(db)})
 
 
+def _password_ok(db, current_user, password) -> bool:
+    from app.core.security import verify_password
+    me = crud.get_user(db, current_user.id)
+    return bool(password) and me is not None and verify_password(password, me.password_hash)
+
+
+@bp.route("/backup", methods=["POST"])
+@token_required
+@require_superadmin
+def backup_masters(current_user):
+    """Step 1 of Delete master data: the backup workbook (lists, users and the
+    sealed Accounts sheet) as base64, and a token that lets step 2 run within
+    15 minutes. Needs the superadmin's password."""
+    import base64
+    from app import master_reset
+    from app.datefmt import today_ist
+    data = request.get_json(silent=True) or {}
+    with get_db() as db:
+        if not _password_ok(db, current_user, data.get("password") or ""):
+            return jsonify({"detail": "Incorrect password. Nothing was downloaded or deleted."}), 401
+        blob = master_reset.backup_workbook(db)
+    activity.note(target="Master Data",
+                  summary="Downloaded the Master Data backup (lists, users and sealed accounts)")
+    return jsonify({
+        "file": base64.b64encode(blob).decode(),
+        "filename": f"master-data-backup-{today_ist().isoformat()}.xlsx",
+        "token": master_reset.backup_token(current_user.id),
+    })
+
+
+@bp.route("/delete-all", methods=["POST"])
+@token_required
+@require_superadmin
+def delete_all_masters(current_user):
+    """Step 2: delete every master list value and every user but the
+    superadmin doing it. Needs their password and the token from /backup
+    (made within the last 15 minutes)."""
+    from app import live, master_reset
+    data = request.get_json(silent=True) or {}
+    activity.note(target="Master Data", summary="Deleted all master data and users")
+    with get_db() as db:
+        if not _password_ok(db, current_user, data.get("password") or ""):
+            return jsonify({"detail": "Incorrect password. Nothing was deleted."}), 401
+        if not master_reset.backup_token_ok(data.get("backupToken"), current_user.id):
+            return jsonify({"detail": "Download the backup first (it is made as step one, and is good "
+                                      "for 15 minutes). Nothing was deleted.", "code": "backup_first"}), 409
+        counts = master_reset.delete_all(db, current_user.id)
+    values = sum(v for k, v in counts.items() if k != "users")
+    activity.note(target="Master Data",
+                  summary=f"Deleted all master data: {values} list value(s) and {counts['users']} user(s) "
+                          "(backup downloaded first)")
+    live.bump(live.USERS)  # (Master Data and the registers are bumped for this blueprint already)
+    return jsonify({"deleted": counts, "values": values, "users": counts["users"]})
+
+
 @bp.route("/import", methods=["POST"])
 @token_required
 @require_admin
@@ -111,7 +179,8 @@ def import_masters(current_user):
         return jsonify({"detail": f"Too many rows at once ({total}). At most {MAX_IMPORT_ROWS}."}), 422
 
     with get_db() as db:
-        report = crud.import_masters(db, lists)
+        # The Types sheet's Abbreviation column is taken from a superadmin only.
+        report = crud.import_masters(db, lists, can_recode=current_user.role == roles.SUPERADMIN)
     added = sum(c["added"] for c in report["lists"].values())
     updated = sum(c["updated"] for c in report["lists"].values())
     activity.note(
@@ -134,10 +203,16 @@ def list_master(current_user, category):
     with get_db() as db:
         rows = crud.list_master(db, spec, include_inactive=include_inactive)
         usage = crud.master_usage_counts(db, spec)
+        stock = None
+        if spec.key == "type":
+            from app import stock_alerts
+            stock = stock_alerts.in_stock_counts(db)
         items = []
         for row in rows:
             payload = crud.master_to_dict(row, spec.key)
             payload["inUse"] = usage.get(row.name.lower(), 0)
+            if stock is not None:  # peripherals of this type In Stock, next to the threshold
+                payload["inStock"] = sum(stock.get(row.name.strip().lower(), {}).values())
             items.append(payload)
         return jsonify({"items": items, "total": len(items)})
 
@@ -161,6 +236,9 @@ def create_master(current_user, category):
         existing = crud.find_master_by_name(db, spec, name)
         if existing is not None:
             return jsonify({"detail": f"{spec.label} '{existing.name}' already exists."}), 409
+        refused = _code_refused(current_user, data)
+        if refused:
+            return refused
         code, problem = _checked_code(db, spec, data)
         if problem:
             return problem
@@ -245,9 +323,14 @@ def update_master(current_user, category, row_id):
         if row is None:
             return jsonify({"detail": f"{spec.label} not found"}), 404
 
-        # A Type is fixed once added: its name, abbreviation, sub-list (Assets /
-        # Peripherals), description and order cannot be changed here. Only
-        # retiring / reactivating it and the peripheral "shared" setting can.
+        # A Type is fixed once added: its name, sub-list (Assets / Peripherals),
+        # description and order cannot be changed here. Retiring / reactivating
+        # it, the peripheral "shared" setting and the restock threshold can --
+        # and its abbreviation, by a superadmin only.
+        if spec.key == "type" and "code" in data and current_user.role != roles.SUPERADMIN:
+            activity.note(target=f"{spec.label}: {row.name}",
+                          summary=f"Refused: change the abbreviation of {row.name!r} (superadmin only)")
+            return jsonify({"detail": CODE_SUPERADMIN_ONLY, "code": "code_superadmin_only"}), 403
         if spec.key == "type":
             fixed = [k for k in TYPE_FIXED_FIELDS if k in data]
             if fixed:
@@ -274,6 +357,29 @@ def update_master(current_user, category, row_id):
                 "detail": "isShared applies to Types only -- it says whether a "
                           "peripheral of that type can be linked to several assets at once.",
             }), 422
+
+        # The restock threshold of a peripheral type -- the one thing about a
+        # type, with Shared and Retire, that can be changed after it is added.
+        threshold, set_threshold = None, "restockThreshold" in data
+        if set_threshold:
+            from app import stock_alerts
+            if spec.key != "type" or not type_codes.fits(row.used_for, type_codes.USE_PERIPHERAL):
+                return jsonify({"detail": "A restock threshold applies to peripheral types only."}), 422
+            threshold, problem = stock_alerts.check_threshold(data.get("restockThreshold"))
+            if problem:
+                return jsonify({"detail": problem}), 422
+            was = row.restock_threshold
+            activity.note(
+                target=f"{spec.label}: {row.name}",
+                summary=(f"Set the restock threshold of {row.name!r}: "
+                         f"{'none' if was is None else was} → {'none' if threshold is None else threshold}"),
+            )
+            if not any(k in data for k in ("name", "description", "sortOrder", "isActive", "isShared",
+                                           "code", "usedFor")):
+                row = crud.set_restock_threshold(db, row, threshold)
+                payload = crud.master_to_dict(row, spec.key)
+                payload["assetsUpdated"] = 0
+                return jsonify(payload)
 
         code, problem = _checked_code(db, spec, data, row)
         if problem:
@@ -306,6 +412,8 @@ def update_master(current_user, category, row_id):
             code=code,
             used_for=use,
         )
+        if set_threshold:
+            row = crud.set_restock_threshold(db, row, threshold)
         payload = crud.master_to_dict(row, spec.key)
         payload["assetsUpdated"] = assets_updated
         return jsonify(payload)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Package } from 'lucide-react';
 import api, { errorMessage } from '../api';
 import Banner from '../components/Banner';
@@ -12,13 +12,21 @@ import { NOT_RECORDED, isNotRecorded } from '../lib/notRecorded';
 import { ASSET, PERIPHERAL, SOFTWARE, registerOf } from '../lib/registers';
 import './InventoryPage.css';
 
+const sameType = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+
 const InventoryPage = () => {
   const navigate = useNavigate();
+  // A link can open the page on a register and a type, e.g. the peripheral
+  // stock email: /inventory?register=peripheral&type=Mouse
+  const [params] = useSearchParams();
   const [rows, setRows] = useState(null);
   const [banner, setBanner] = useState(null);
   const [search, setSearch] = useState('');
-  const [register, setRegister] = useState('');
-  const [type, setType] = useState('');
+  const [register, setRegister] = useState(() => {
+    const wanted = (params.get('register') || '').toLowerCase();
+    return [ASSET, PERIPHERAL, SOFTWARE].includes(wanted) ? wanted : '';
+  });
+  const [type, setType] = useState(() => (params.get('type') || '').trim());
   const liveTick = useLiveTick(REGISTER_TOPICS);
 
   useEffect(() => {
@@ -54,7 +62,7 @@ const InventoryPage = () => {
   const types = useMemo(() => countByType(inRegister), [inRegister]);
 
   const shown = useMemo(() => {
-    const byType = type ? inRegister.filter((r) => (r.type || '') === type) : inRegister;
+    const byType = type ? inRegister.filter((r) => sameType(r.type, type)) : inRegister;
     return filterStock(byType, search);
   }, [inRegister, type, search]);
 
@@ -122,9 +130,9 @@ const InventoryPage = () => {
                   <button
                     key={t.type}
                     type="button"
-                    className={`inv-type${t.type === type ? ' active' : ''}`}
-                    onClick={() => setType(t.type === type ? '' : t.type)}
-                    aria-pressed={t.type === type}
+                    className={`inv-type${sameType(t.type, type) ? ' active' : ''}`}
+                    onClick={() => setType(sameType(t.type, type) ? '' : t.type)}
+                    aria-pressed={sameType(t.type, type)}
                   >
                     {t.type}
                     <span className="inv-type-count">{t.count}</span>

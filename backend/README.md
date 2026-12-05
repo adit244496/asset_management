@@ -100,8 +100,14 @@ Three things to know:
 3. Start the API:
 
    ```powershell
-   .venv\Scripts\python.exe -m flask --app app.main run --port 8000
+   .venv\Scripts\python.exe run_dev.py
    ```
+
+   `run_dev.py` serves on `127.0.0.1:8000` and restarts by itself whenever a
+   file under `app/` or `.env` changes. Werkzeug's interactive debugger is
+   kept off. It is for development only; production runs `deploy/serve.py`.
+   `python -m flask --app app.main run --port 8000` still works if you prefer
+   to restart by hand.
 
    Or, from the repo root, `..\start-dev.ps1` brings up this backend and the
    frontend together and health-checks both.
@@ -282,7 +288,7 @@ the server never trusts it.
 |---|:--:|:--:|:--:|:--:|
 | Sign in | ✅ | ✅ | ✅ | ❌ 403 |
 | View records, history, lookup, QR labels | ✅ | ✅ | ✅ | — |
-| Create / edit / bulk-edit a record | ✅ | ✅ | ❌ 403 | — |
+| Create / edit a record | ✅ | ✅ | ❌ 403 | — |
 | Bulk import | ✅ | ✅ | ❌ 403 | — |
 | **Scrap** a record (soft, restorable) | ✅ | ✅ | ❌ 403 | — |
 | **Restore** a scrapped record | ✅ | ❌ 403 | ❌ 403 | — |
@@ -979,8 +985,8 @@ a whole-asset event (`created`, `imported`, `deleted`, `restored`). So
 twenty near-identical rows every time an asset is created.
 
 Written at the same choke points that apply the change — `create_asset`,
-`update_asset`, `delete_asset`, `restore_asset`, `bulk_import_assets`,
-`update_assets` — all through `record_event()` / `record_field_changes()`,
+`update_asset`, `delete_asset`, `restore_asset`, `bulk_import_assets`
+— all through `record_event()` / `record_field_changes()`,
 so a write path cannot quietly skip it. The events are added to the caller's
 session and carried by its commit, so an event can never survive a change
 that was rolled back.
@@ -1195,40 +1201,13 @@ payload changes rather than kept as a test dependency.
 which are deliberately kept out, that blanks are omitted, that shortening
 the payload really does coarsen the code, and the endpoint's contract.
 
-## Bulk edit: `PATCH /api/assets/bulk`
+## No bulk edit
 
-One change applied to many assets — a floor move, a department transfer, a
-batch coming back into stock. The Report Section already had multi-select
-for the scan queue; this reuses it.
-
-Same permission as editing one asset (**both roles**): a relocation is
-exactly the work a `user` account is for, and doing it forty times one modal
-at a time is what makes people keep a private spreadsheet instead.
-
-The rule that makes it safe to use: **a blank value is dropped, not
-written**. An untouched box in the bulk form means "leave it alone", never
-"empty this on forty assets" — emptying Department across a selection by
-tabbing past a box is far easier to do than to notice. There is deliberately
-no way to clear a field in bulk; the single-asset editor still can.
-
-Also refused or ignored:
-
-- **`srl`** — a serial identifies one device, so one value across many
-  assets is never right. `422` pointing at the scan queue.
-- **Server-assigned keys** (`assetId`, `make`, `availability`,
-  `previousStatus`) — dropped, like everywhere else.
-- **`SCRAP`** — reachable only by deleting, one asset at a time.
-- **Deleted assets in the selection** — skipped and counted, so their fields
-  don't drift out of step with their SCRAP status.
-
-A validation failure rejects the **whole batch** rather than half-applying
-it; this is one transaction, unlike bulk import, where per-row leniency is
-the point. The response separates `updated` from `unchanged` (assets that
-already held the value) so the count on screen adds up, and reports
-`skippedDeleted` and `notFound`.
-
-`tests/test_bulk_edit.py` covers all of it, including that blanks don't
-clear and that a bad value leaves every asset untouched.
+Editing several records at once (`PATCH /api/<register>/bulk`, "Edit
+selected" in Report) has been removed for assets, peripherals and softwares:
+each record is edited on its own (`PATCH /api/<register>/<id>`), with its own
+checks (untagging peripherals, expired software, approvals). Multi-select in
+Report remains for QR codes, history, the scan queue and scrapping.
 
 ## Warranty / AMC (`warranty_end`)
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Archive, ArrowLeftRight, CalendarClock, ClipboardCheck, Download, Mail, PackagePlus, RefreshCw, Send,
+  Archive, ArrowLeftRight, CalendarClock, ClipboardCheck, Download, Mail, PackageMinus, PackagePlus, RefreshCw, Send,
   Trash2, Undo2, UserPlus, Users, X,
 } from 'lucide-react';
 import api, { errorMessage } from '../api';
@@ -95,7 +95,12 @@ const EMPTY = {
   verificationEnabled: false, renewalEnabled: false, renewalTime: '09:00',
   exportEnabled: false, exportRecipients: '', exportIntervalDays: 7, exportTime: '09:00',
   exportClearActivity: true,
+  stockEnabled: false, stockRecipients: '', stockTime: '09:00', stockLink: '',
 };
+
+const STOCK_PAGE = '/inventory?register=peripheral';
+
+const byPlace = (places) => Object.entries(places || {}).map(([p, n]) => `${p} ${n}`).join(' · ') || 'none';
 
 const everyDays = (n) => (Number(n) === 1 ? 'every day' : `every ${n} days`);
 const kb = (bytes) => `${Math.max(1, Math.round(bytes / 1024)).toLocaleString('en-IN')} KB`;
@@ -115,6 +120,11 @@ const NotificationsPanel = () => {
   const [busyId, setBusyId] = useState(null);
   const [renewals, setRenewals] = useState(null);
   const [exporting, setExporting] = useState(null);
+  const [stock, setStock] = useState(null);
+  const [stockSending, setStockSending] = useState(false);
+  const loadStock = useCallback(() => api.get('/notifications/stock')
+    .then((res) => setStock(res.data))
+    .catch(() => setStock({ items: [] })), []);
 
   const loadRequests = useCallback(async () => {
     try {
@@ -147,6 +157,7 @@ const NotificationsPanel = () => {
       api.get('/notifications/renewals').then((res) => setRenewals(res.data)).catch(() => { });
     }
     api.get('/approvals').then((res) => setRequests(res.data?.items || [])).catch(() => { });
+    loadStock();
   });
 
   useEffect(() => {
@@ -161,6 +172,9 @@ const NotificationsPanel = () => {
     api.get('/notifications/renewals')
       .then((res) => { if (live) setRenewals(res.data); })
       .catch(() => { if (live) setRenewals({ upcoming: [] }); });
+    api.get('/notifications/stock')
+      .then((res) => { if (live) setStock(res.data); })
+      .catch(() => { if (live) setStock({ items: [] }); });
     return () => { live = false; };
   }, [showSaved]);
 
@@ -172,6 +186,7 @@ const NotificationsPanel = () => {
     try {
       const res = await api.put('/notifications/settings', { ...form, ...extra });
       showSaved(res.data);
+      loadStock();
       setBanner({ text: 'Notification settings saved.', kind: 'success' });
     } catch (err) {
       setBanner({ text: errorMessage(err, 'Could not save the settings.'), kind: 'error' });
@@ -245,6 +260,24 @@ const NotificationsPanel = () => {
     }
   };
 
+  const sendStockNow = async () => {
+    setStockSending(true);
+    setBanner(null);
+    try {
+      const res = await api.post('/notifications/stock/send', {});
+      setBanner({
+        text: `Peripheral stock report emailed to ${res.data.to.join(', ')}: `
+          + `${res.data.low} type${res.data.low === 1 ? '' : 's'} at or below the restock threshold.`,
+        kind: 'success',
+      });
+    } catch (err) {
+      setBanner({ text: errorMessage(err, 'The stock report could not be sent.'), kind: 'error' });
+    } finally {
+      setStockSending(false);
+      loadStock();
+    }
+  };
+
   const act = async (req, action) => {
     if (action === 'withdraw' && !window.confirm('Withdraw this request? Nothing will be scrapped or sold, '
       + 'the records are unlocked, and the links in the IT head’s email stop working.')) return;
@@ -268,7 +301,9 @@ const NotificationsPanel = () => {
 
   const sending = form.mode !== 'off' || form.joinerEnabled || form.transferEnabled
     || form.registrationEnabled || form.verificationEnabled || form.renewalEnabled;
-  const mailing = sending || form.exportEnabled;
+  const mailing = sending || form.exportEnabled || form.stockEnabled;
+  const stockTo = splitEmails(form.stockRecipients);
+  const lowCount = (stock?.items || []).filter((s) => s.low).length;
   // Required marks: the Assets & Peripherals head for hardware notices, the
   // software head for renewals; scrap and sale emails need both.
   const needsItHead = form.mode !== 'off' || form.joinerEnabled || form.transferEnabled
@@ -465,7 +500,9 @@ const NotificationsPanel = () => {
                         <td className="notify-renewals-name">{u.name}</td>
                         <td className="notify-renewals-date">{formatDate(u.renewalDate)}</td>
                         <td className="notify-renewals-when">{renewalWhen(u.days)}</td>
-                        <td className="notify-muted notify-renewals-stage">{RENEWAL_STAGE[u.stage]}</td>
+                        <td className="notify-muted notify-renewals-stage">
+                          {u.muted ? 'Reminder stopped on its page' : RENEWAL_STAGE[u.stage]}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -473,6 +510,96 @@ const NotificationsPanel = () => {
               )}
             </div>
           )}
+        </Notice>
+
+        <Notice icon={PackageMinus} title="Peripheral stock is running low"
+          to={`Only to the addresses below${stockTo.length ? ` (${stockTo.length})` : ''} · at once, and daily while low`}>
+          <label className="notify-check notify-check-top">
+            <input type="checkbox" checked={form.stockEnabled}
+              onChange={(e) => set('stockEnabled', e.target.checked)} />
+            Send stock alerts
+          </label>
+          <p className="notify-muted notify-explain">
+            Each peripheral type can have a <strong>restock threshold</strong>, set in Master Data &gt;
+            Type &gt; Peripherals. A type is low when its peripherals <strong>In Stock</strong> —
+            verified, every location together — are <strong>at or below</strong> that number. The
+            addresses below are emailed <strong>within a minute</strong> of a type becoming low,
+            whatever caused it — once per drop, and again only after it is restocked above the
+            threshold and drops again — and <strong>every day</strong> at the time below, one report
+            listing every type that is low, for as long as any is.
+          </p>
+          <div className="notify-grid">
+            <div className="field notify-span2">
+              <label htmlFor="nStockTo">Send to {form.stockEnabled ? '*' : ''}</label>
+              <EmailListInput id="nStockTo" value={form.stockRecipients}
+                onChange={(v) => set('stockRecipients', v)} />
+              <p className="field-hint">Type or paste the addresses and press Enter; click one to edit it.</p>
+            </div>
+            <div className="field notify-port">
+              <label htmlFor="nStockTime">Daily report at</label>
+              <input id="nStockTime" className="field-input" type="time" value={form.stockTime}
+                disabled={!form.stockEnabled} onChange={(e) => set('stockTime', e.target.value)} />
+            </div>
+          </div>
+          {form.stockEnabled && !stockTo.length && (
+            <p className="notify-warn">Add at least one address to send the stock alerts to.</p>
+          )}
+          <div className="field notify-wide">
+            <label htmlFor="nStockLink">Link in the stock mail</label>
+            <div className="notify-inline">
+              <input id="nStockLink" className="field-input" type="text" value={form.stockLink}
+                placeholder={(form.appBaseUrl ? form.appBaseUrl.replace(/\/+$/, '') : origin) + STOCK_PAGE}
+                onChange={(e) => set('stockLink', e.target.value.trim())} />
+              {origin && form.stockLink !== origin + STOCK_PAGE && (
+                <button type="button" className="btn-secondary" onClick={() => set('stockLink', origin + STOCK_PAGE)}>
+                  Use {origin}{STOCK_PAGE}
+                </button>
+              )}
+            </div>
+            <p className="field-hint">
+              “Open in IT Asset Engine” in the stock mails goes here, and each low type’s name opens
+              {' '}Inventory filtered to that type. It must be an address the recipients can open —
+              {' '}not “localhost” unless they use this same computer.
+              {!form.stockLink && (stock?.link
+                ? ` Left blank, the mails link to ${stock.link}.`
+                : ' Left blank with no app address set below, the mails carry no link.')}
+            </p>
+          </div>
+          {stock && (
+            <div className="notify-renewals">
+              <div className="notify-renewals-head">
+                {stock.items.length
+                  ? `Watched types: ${stock.items.length} · low now: ${lowCount}`
+                  : 'No peripheral type has a restock threshold yet — set them in Master Data > Type > Peripherals.'}
+                {form.lastStockOn && <span className="notify-muted"> · last daily report {formatDate(form.lastStockOn)}</span>}
+              </div>
+              {stock.items.length > 0 && (
+                <table className="notify-renewals-table">
+                  <tbody>
+                    {stock.items.map((s) => (
+                      <tr key={s.id} className={s.low ? 'is-overdue' : ''}>
+                        <td className="notify-renewals-name">{s.name}</td>
+                        <td className="notify-renewals-when">{s.inStock} in stock</td>
+                        <td className="notify-muted">threshold {s.threshold}</td>
+                        <td className="notify-muted">{byPlace(s.byLocation)}</td>
+                        <td className="notify-muted notify-renewals-stage">
+                          {s.low ? (s.alertedAt ? `Low · alerted ${when(s.alertedAt)}` : 'Low') : 'OK'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+          <div className="notify-inline">
+            <button type="button" className="btn-secondary" onClick={sendStockNow}
+              disabled={stockSending || saving || !lowCount}
+              title={lowCount ? 'Emails the report of every low type now, to the SAVED addresses'
+                : 'No type is at or below its threshold right now'}>
+              <Send size={14} /> {stockSending ? 'Sending…' : 'Send now'}
+            </button>
+          </div>
         </Notice>
       </section>
 

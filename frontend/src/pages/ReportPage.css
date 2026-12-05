@@ -301,6 +301,24 @@
   color: #2dd4bf;
 }
 
+/* Software: the Expired eye button and how many there are. */
+.expired-pill-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+.filter-pill.active .expired-pill-count {
+  background: transparent;
+  color: inherit;
+}
+
 .pill-caret {
   color: var(--text-muted);
 }
@@ -617,8 +635,15 @@ table.report-table tbody tr:hover td.actions-cell {
   background: var(--surface-2);
 }
 
+/* The pinned Actions cell stays opaque on a selected row: the selected tint is
+   layered over the solid surface, so the columns scrolling underneath never show
+   through. */
 table.report-table tbody tr.row-selected td.actions-cell {
-  background: rgba(24, 78, 66, 0.06);
+  background: linear-gradient(rgba(24, 78, 66, 0.06), rgba(24, 78, 66, 0.06)), var(--surface-1);
+}
+
+table.report-table tbody tr.row-selected:hover td.actions-cell {
+  background: linear-gradient(rgba(24, 78, 66, 0.1), rgba(24, 78, 66, 0.1)), var(--surface-1);
 }
 
 table.report-table thead tr:first-child th.actions-col {
@@ -781,7 +806,8 @@ table.report-table thead tr.head-filters th.actions-col {
   color: var(--text-primary);
 }
 
-.bulk-edit-btn {
+/* The action buttons sit at the right of the selection bar. */
+.bulk-actions> :first-child {
   margin-left: auto;
 }
 

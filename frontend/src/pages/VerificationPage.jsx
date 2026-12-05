@@ -14,6 +14,7 @@ import { formatDate } from '../lib/dates';
 import { TOPIC, useLiveTick } from '../lib/live';
 import { useLongPress } from '../lib/longPress';
 import { cloneAsset } from '../lib/schema';
+import { cloneSecrets } from '../lib/serialAccess';
 import { joinRecorded } from '../lib/notRecorded';
 import { REGISTER_LIST, SOFTWARE } from '../lib/registers';
 import {
@@ -162,12 +163,17 @@ const VerificationPage = () => {
   const allShownSelected = shownIds.length > 0 && shownIds.every((id) => selected.has(id));
   const cloneSource = selectedShown.length === 1 ? selectedShown[0] : null;
 
-  const cloneSelected = () => {
+  const cloneSelected = async () => {
     if (!cloneSource) return;
+    // A software's licence key and Windows activation key, if allowed.
+    const cloneValues = {
+      ...cloneAsset(cloneSource, cloneSource.register),
+      ...(await cloneSecrets(cloneSource, cloneSource.register))
+    };
     setRegister(cloneSource.register);
     navigate('/data-entry', {
       state: {
-        cloneValues: cloneAsset(cloneSource, cloneSource.register),
+        cloneValues,
         cloneRegister: cloneSource.register,
         cloneFrom: cloneSource.assetId,
       },
@@ -378,6 +384,20 @@ const VerificationPage = () => {
                       {!rejected && row.verificationNote && (
                         <div className="verify-note is-was" title={row.verificationNote}>
                           Was sent back: {row.verificationNote}
+                        </div>
+                      )}
+                      {row.renews && (
+                        <div className="verify-note is-renewal"
+                          title={`Verifying overwrites ${row.renews.assetId} with this entry's details; it keeps its Software ID.`}>
+                          Renews expired {row.renews.assetId}
+                          {row.renews.warrantyEnd ? ` (expired ${formatDate(row.renews.warrantyEnd)})` : ''}
+                          {' '}— verifying overwrites it
+                        </div>
+                      )}
+                      {row.renewsLost && (
+                        <div className="verify-note is-was"
+                          title="The expired software it was to renew is gone, was renewed already, or no longer matches its name and serial.">
+                          Was to renew an expired software that no longer matches — joins as a new software
                         </div>
                       )}
                     </td>

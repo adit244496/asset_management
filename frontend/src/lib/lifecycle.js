@@ -1,4 +1,5 @@
 import { ASSET } from './registers';
+import { haystackOf, wordMatch } from './textSearch';
 
 export const NEW = 'new';
 export const REPLACED = 'replaced';
@@ -33,7 +34,7 @@ export function searchRows(rows, query, columns) {
   const q = (query || '').trim().toLowerCase();
   if (!q) return rows;
   const keys = [...columns.map((c) => c.key), 'assetId', 'srl', 'assetTag'];
-  return rows.filter((r) => keys.some((k) => String(r[k] ?? '').toLowerCase().includes(q)));
+  return rows.filter((r) => wordMatch(haystackOf(...keys.map((k) => r[k])), q));
 }
 
 export function trendByYear(rows) {

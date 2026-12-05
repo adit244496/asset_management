@@ -50,6 +50,38 @@ def renewal_preview(current_user):
         return jsonify(renewals.preview(db))
 
 
+@bp.route("/api/notifications/stock", methods=["GET"])
+@token_required
+@require_superadmin
+def stock_preview(current_user):
+    """Every peripheral type with a restock threshold, its stock, and whether it is low."""
+    from app import stock_alerts
+    with get_db() as db:
+        return jsonify(stock_alerts.preview(db))
+
+
+@bp.route("/api/notifications/stock/send", methods=["POST"])
+@token_required
+@require_superadmin
+def stock_send(current_user):
+    """Email the peripheral stock report now, to the SAVED recipients."""
+    from app import stock_alerts
+    with get_db() as db:
+        cfg = approvals.get_settings(db)
+        to = stock_alerts.recipients_of(cfg)
+        activity.note(summary=f"Sent the peripheral stock report now to {', '.join(to) or '(nobody)'}")
+        if not to:
+            return jsonify({"detail": ["Add the stock alert's recipients first (and save)."]}), 422
+        try:
+            sent = stock_alerts.send_report(db, cfg, f"sent by {current_user.username}")
+        except mailer.MailError as exc:
+            return jsonify({"detail": [str(exc)]}), 502
+        if not sent["sent"]:
+            return jsonify({"detail": ["No peripheral type is at or below its restock threshold "
+                                       "right now, so there is nothing to send."]}), 422
+        return jsonify(sent)
+
+
 @bp.route("/api/notifications/export/download", methods=["POST"])
 @token_required
 @require_superadmin

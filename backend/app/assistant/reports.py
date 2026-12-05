@@ -335,17 +335,17 @@ def _matches(item, spec) -> bool:
         want = spec.get(key)
         if want and not same(getattr(item, key, None), want):
             return False
-    who = (spec.get("assigned_to") or "").strip().lower()
-    if who and who not in (getattr(item, "user", "") or "").lower():
+    # Whole words, as every search box in the app (app/search.py).
+    from app import search
+    who = (spec.get("assigned_to") or "").strip()
+    if who and not search.phrase_in(getattr(item, "user", "") or "", who):
         return False
-    text = (spec.get("text") or "").strip().lower()
+    text = (spec.get("text") or "").strip()
     if text:
-        hay = " ".join(str(v or "") for v in (
-            item.asset_id, item.sap_id, item.srl, item.asset_tag, item.model,
-            item.description, getattr(item, "user", ""), item.service_tag,
-            getattr(item, "version", ""), getattr(item, "vendor", ""), item.po_no,
-        )).lower()
-        if text not in hay:
+        fields = (item.asset_id, item.sap_id, item.srl, item.asset_tag, item.model,
+                  item.description, getattr(item, "user", ""), item.service_tag,
+                  getattr(item, "version", ""), getattr(item, "vendor", ""), item.po_no)
+        if not any(search.phrase_in(v, text) for v in fields):
             return False
     return True
 

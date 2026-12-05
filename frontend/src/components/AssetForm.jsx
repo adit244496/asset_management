@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { isInStock, isInUse, usageOptions } from '../lib/inventory';
 import { ASSET, PERIPHERAL, SOFTWARE } from '../lib/registers';
 import { SERIAL_MASK, isSerialMask, revealSerial, useSerialAccess } from '../lib/serialAccess';
-import { columnsFor, groupsFor } from '../lib/schema';
+import { WINDOWS_KEY_LENGTH, columnsFor, groupsFor } from '../lib/schema';
 import AssignedUserField from './AssignedUserField';
 import BarcodeInput from './BarcodeInput';
 import DateInput from './DateInput';
@@ -14,6 +14,8 @@ import LinkPeripherals from './LinkPeripherals';
 const AssetForm = ({
   values, errors = {}, onChange, idPrefix = 'asset', register = null,
   linked = [], onLinkChange = null, linkDisabled = false, linkRef = null, linkHighlight = false,
+  // Asked before a linked peripheral is untagged (AssetModal: its new status).
+  onLinkRemove = null,
   originalStatus = null,
   onlyFields = null,
   fieldLabels = null,
@@ -31,17 +33,19 @@ const AssetForm = ({
   const [serialAtStart] = useState(() => String(values?.srl ?? '').trim());
   const [revealing, setRevealing] = useState(false);
   const [revealError, setRevealError] = useState('');
-  const showSavedSerial = async () => {
+  const showSavedSecret = async (field = 'srl') => {
     setRevealing(true);
     setRevealError('');
     try {
-      onChange('srl', await revealSerial(values.id));
+      onChange(field, await revealSerial(values.id, field));
     } catch (err) {
-      setRevealError(errorMessage(err, 'Could not show the serial number.'));
+      setRevealError(errorMessage(err, field === 'srl' ? 'Could not show the serial number.'
+        : 'Could not show the Windows activation key.'));
     } finally {
       setRevealing(false);
     }
   };
+  const showSavedSerial = () => showSavedSecret('srl');
   const allColumns = columnsFor(reg).filter((c) => !hideGenerated || !c.generated
     || (c.key === 'linkedPeripheralsText' && onLinkChange));
   const picked = onlyFields
@@ -122,6 +126,7 @@ const AssetForm = ({
           onChange={onLinkChange}
           disabled={linkDisabled}
           highlight={linkHighlight}
+          onBeforeRemove={onLinkRemove}
         />
       );
     }
@@ -164,6 +169,54 @@ const AssetForm = ({
               Sold — enter the buyer’s name only; the status already says it was sold
               {typedPrefix ? <> (“SOLD TO” will be dropped when you save)</> : null}.
             </p>
+          )}
+        </>
+      );
+    }
+
+    if (col.key === 'windowsKey') {
+      // An asset's Windows activation key: hidden like the serial number --
+      // a saved key comes masked (XXXX), the box starts empty and, untouched,
+      // keeps it. Plain text, saved as typed.
+      const hiddenKey = isSerialMask(value);
+      return (
+        <>
+          <input
+            id={id}
+            className={`field-input serial-mono${invalid ? ' has-error' : ''}`}
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={WINDOWS_KEY_LENGTH}
+            value={hiddenKey ? '' : value}
+            placeholder={hiddenKey ? `Saved and hidden (${SERIAL_MASK}) — leave empty to keep it`
+              : 'Windows activation key'}
+            onChange={(e) => onChange(col.key, e.target.value)}
+          />
+          {hiddenKey ? (
+            <p className="field-hint">
+              The saved key is hidden. Type a new one only to replace it.
+              {canRevealSerial && values.id && (
+                <>
+                  {' '}
+                  <button type="button" className="link-btn" disabled={revealing}
+                    onClick={() => showSavedSecret('windowsKey')}>
+                    {revealing ? 'Loading…' : 'Show it here'}
+                  </button>
+                </>
+              )}
+              {canEdit && values.id && (
+                <>
+                  {' · '}
+                  <button type="button" className="link-btn" onClick={() => onChange(col.key, '')}>
+                    Remove it
+                  </button>
+                </>
+              )}
+              {revealError && <span className="field-error-inline"> {revealError}</span>}
+            </p>
+          ) : (
+            <p className="field-hint">25 letters or digits in five groups of five, with hyphens (29 characters).</p>
           )}
         </>
       );

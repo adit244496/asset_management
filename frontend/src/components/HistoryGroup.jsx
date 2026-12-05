@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { formatDateTime, formatIfDate } from '../lib/dates';
 import {
-  composedChange, fieldLabel, groupHeadline, groupLead, isExpandable,
+  commentChange, composedChange, fieldLabel, groupHeadline, groupLead, isExpandable,
 } from '../lib/historyGroups';
 import './AssetHistory.css';
 
@@ -29,13 +29,24 @@ const Value = ({ children }) => (
     : <span className="hist-value hist-value-empty">empty</span>
 );
 
-const Change = ({ event, dense }) => (
-  <span className={dense ? 'hist-change-inline' : 'hist-change'}>
-    <Value>{event.oldValue}</Value>
-    <ArrowRight size={dense ? 11 : 12} className="hist-arrow" />
-    <Value>{event.newValue}</Value>
-  </span>
-);
+const Change = ({ event, dense }) => {
+  // The untag reason set, or a comment added: just that text.
+  const comment = commentChange(event);
+  if (comment) {
+    return (
+      <span className={dense ? 'hist-change-inline' : 'hist-change'}>
+        <span className="hist-value hist-value-added">{comment.text}</span>
+      </span>
+    );
+  }
+  return (
+    <span className={dense ? 'hist-change-inline' : 'hist-change'}>
+      <Value>{event.oldValue}</Value>
+      <ArrowRight size={dense ? 11 : 12} className="hist-arrow" />
+      <Value>{event.newValue}</Value>
+    </span>
+  );
+};
 
 const HistoryGroup = ({
   group, register, assetNumber, dense = false, open = false, onToggle,
@@ -47,7 +58,9 @@ const HistoryGroup = ({
   const rest = group.events.length - 1;
 
   const namesItsField = KINDS_NAMING_THEIR_FIELD.has(group.kind);
-  const showLeadLabel = Boolean(lead?.field) && !namesItsField;
+  // "Untagged because" / "Comment added" already name the field.
+  const showLeadLabel = Boolean(lead?.field) && !namesItsField
+    && !(group.events.length === 1 && commentChange(lead));
 
   const composed = composedChange(group);
 

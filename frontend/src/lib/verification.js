@@ -1,3 +1,5 @@
+import { haystackOf, wordMatch } from './textSearch';
+
 export const VERIFIED = 'verified';
 export const PENDING = 'pending';
 export const REJECTED = 'rejected';
@@ -21,7 +23,7 @@ export const VERIFICATION_EVENT = 'iam:verification-changed';
 export function notifyVerificationChanged() {
   try {
     window.dispatchEvent(new Event(VERIFICATION_EVENT));
-  } catch {  }
+  } catch { }
 }
 
 export const WHO_FILTERS = [
@@ -40,9 +42,8 @@ export function filterWaiting(rows, {
     if (who === 'mine' && !r.enteredByYou) return false;
     if (who === 'others' && r.enteredByYou) return false;
     if (!q) return true;
-    return [r.assetId, r.sapId, r.srl, r.assetTag, r.model, r.type, r.status,
-      r.location, r.user, r.createdBy, r.verificationNote]
-      .some((v) => String(v || '').toLowerCase().includes(q));
+    return wordMatch(haystackOf(r.assetId, r.sapId, r.srl, r.assetTag, r.model, r.type, r.status,
+      r.location, r.user, r.createdBy, r.verificationNote), q);
   });
 }
 
@@ -60,8 +61,17 @@ export const entries = (n) => `${n.toLocaleString('en-IN')} ${n === 1 ? 'entry' 
 
 export function verifiedMessage({
   verified = 0, alreadyVerified = 0, notFound = 0, ownSkipped = 0, sentBackSkipped = 0,
+  renewed = [], renewalsAddedAsNew = [],
 } = {}) {
   const parts = [`Verified ${entries(verified)} into the register.`];
+  if (renewed.length) {
+    parts.push(`Renewed ${renewed.map((r) => `${r.renewed} (with ${r.entry})`).join(', ')} — `
+      + `${renewed.length === 1 ? 'it keeps its' : 'they keep their'} Software ID and ${renewed.length === 1 ? 'is' : 'are'} no longer expired.`);
+  }
+  if (renewalsAddedAsNew.length) {
+    parts.push(`${renewalsAddedAsNew.join(', ')} could no longer renew an expired software, so `
+      + `${renewalsAddedAsNew.length === 1 ? 'it was' : 'they were'} added as new.`);
+  }
   if (sentBackSkipped) {
     parts.push(`${entries(sentBackSkipped)} sent back ${sentBackSkipped === 1 ? 'is' : 'are'} on hold `
       + 'until corrected.');

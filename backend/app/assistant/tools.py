@@ -531,7 +531,7 @@ def _store(ctx: ToolContext, item, kind: str, method: str, path: str,
 
 
 def _propose_update(ctx: ToolContext, item, fields: list, reason: str) -> dict:
-    if crud.software_expired(item):
+    if crud.expired_locked_for(item, ctx.user.role):
         raise ToolError(crud.expired_edit_error(item))
     reg = registers.of(item)
     current = crud.asset_to_dict(item)

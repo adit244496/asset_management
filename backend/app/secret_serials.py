@@ -1,27 +1,44 @@
-"""Software Serial Numbers (licence keys) are shown masked: XXXX.
+"""Secret keys are shown masked: XXXX -- a software's Serial Number (its
+licence key) and an asset's Windows Activation Key.
 
 The real value never leaves the server in a list, a record, Verification,
 search results, History, the Activity Log, the History export, emails, QR
 labels or the assistant. A profile allowed under Admin controls reveals one
-key at a time with the eye button (POST /api/softwares/<id>/serial), and
-every reveal is written to the Activity Log. A superadmin always may.
+key at a time with the eye button (POST /api/<softwares|assets>/<id>/serial),
+and every reveal is written to the Activity Log. A superadmin always may.
 
 Kept real on purpose: the stored value and its change history (so the
-audit trail is intact), and the superadmin data export -- it is the backup
-of the register, and a masked backup could not restore the keys.
+audit trail is intact), the superadmin data export -- it is the backup
+of the register, and a masked backup could not restore the keys -- and the
+Report download by a superadmin (POST /api/<softwares|assets>/serials, in
+the Activity Log); every other profile downloads XXXX.
 
-Assets and peripherals are not affected: their serial numbers stay visible.
+Everything else stays visible -- the serial numbers of assets and
+peripherals included.
 """
 from typing import Any, Iterable, Optional
 
 from sqlalchemy.orm import Session
 
 from app import roles
-from app.models import AccessSettings, Software
+from app.models import AccessSettings, Asset, Software
 
 MASK = "XXXX"
 SOFTWARE_KEY = "software"
+ASSET_KEY = "asset"
 SERIAL_FIELD = "srl"
+WINDOWS_KEY_FIELD = "windowsKey"
+# The secret fields of each register (key -> attribute).
+SECRETS = {
+    SOFTWARE_KEY: {SERIAL_FIELD: "srl"},
+    ASSET_KEY: {WINDOWS_KEY_FIELD: "windows_key"},
+}
+SECRET_LABELS = {SERIAL_FIELD: "serial number", WINDOWS_KEY_FIELD: "Windows activation key"}
+_MODEL_KEYS = {Software: SOFTWARE_KEY, Asset: ASSET_KEY}
+
+
+def secret_fields(register_key: Optional[str]) -> dict[str, str]:
+    return SECRETS.get(register_key or "", {})
 
 # Profiles a superadmin can allow (assignees cannot sign in).
 CHOICES = (roles.SUPERADMIN, roles.ADMIN, roles.VERIFIER, roles.VIEWER)
@@ -32,33 +49,39 @@ def is_mask(value: Any) -> bool:
     return str(value or "").strip().upper() == MASK
 
 
-def shown(item, reveal: bool = False) -> Optional[str]:
-    """The serial number as it may be shown: masked for a software."""
-    value = getattr(item, "srl", None)
-    if value and isinstance(item, Software) and not reveal:
+def shown(item, reveal: bool = False, field: str = SERIAL_FIELD) -> Optional[str]:
+    """A field (the serial number by default) as it may be shown: masked when
+    it is a secret of this record's register."""
+    attr = {"srl": "srl", "windowsKey": "windows_key"}.get(field, field)
+    value = getattr(item, attr, None)
+    secret = field in secret_fields(_MODEL_KEYS.get(type(item)))
+    if value and secret and not reveal:
         return MASK
     return value
 
 
 def shown_dict_value(register_key: Optional[str], value: Any) -> Any:
-    """For a dict that only knows its register key ('software', ...)."""
-    return MASK if value and register_key == SOFTWARE_KEY else value
+    """A serial number in a dict that only knows its register key ('software', ...)."""
+    return MASK if value and SERIAL_FIELD in secret_fields(register_key) else value
 
 
 def shown_event_value(register_key: Optional[str], field: Optional[str], value: Any) -> Any:
-    """A history value: masked when it is a software's serial number."""
-    if value and register_key == SOFTWARE_KEY and field == SERIAL_FIELD:
+    """A history value: masked when it is one of that register's secret fields."""
+    if value and field in secret_fields(register_key):
         return MASK
     return value
 
 
-def drop_mask(data: dict) -> bool:
+def drop_mask(data: dict, register_key: str = SOFTWARE_KEY) -> list[str]:
     """A masked XXXX sent back from a form or a re-uploaded export means "no
-    change" -- never store it as the serial. Returns True when one was dropped."""
-    if isinstance(data, dict) and is_mask(data.get(SERIAL_FIELD)):
-        data.pop(SERIAL_FIELD, None)
-        return True
-    return False
+    change" -- never store it. Returns the secret fields dropped (empty: none)."""
+    dropped = []
+    if isinstance(data, dict):
+        for key in secret_fields(register_key):
+            if is_mask(data.get(key)):
+                data.pop(key, None)
+                dropped.append(key)
+    return dropped
 
 
 def _row(db: Session) -> AccessSettings:

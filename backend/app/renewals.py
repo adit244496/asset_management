@@ -62,6 +62,8 @@ def plan(db: Session, today: date) -> dict[str, list[dict]]:
         stage = stage_for(days)
         if stage is None:
             continue
+        if crud.reminders_muted(item):
+            continue  # its reminder was stopped on its page (for this Renewal Date)
         key = (item.id, item.warranty_end)
         if stage == STAGE_DAILY:
             if (*key, STAGE_DAILY, today.isoformat()) in sent:
@@ -227,7 +229,7 @@ def preview(db: Session, today: Optional[date] = None) -> dict[str, Any]:
         days = _days_left(s, today)
         if days is not None and stage_for(days):
             upcoming.append({**brief({"item": s, "days": days, "date": s.warranty_end}),
-                             "stage": stage_for(days)})
+                             "stage": stage_for(days), "muted": crud.reminders_muted(s)})
     upcoming.sort(key=lambda u: u["days"])
     return {
         "today": today.isoformat(),

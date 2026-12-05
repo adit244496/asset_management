@@ -113,6 +113,13 @@ class RegisterItemBase(Base):
 class Asset(RegisterItemBase):
     __tablename__ = "assets"
 
+    # Windows activation key: free text, saved as typed. A secret -- shown
+    # masked (app/secret_serials.py). Sorted last: startup adds it at the end
+    # of an existing table, and a different column order would make
+    # ensure_register_column_order rebuild the table. (Was VARCHAR(29);
+    # startup widens an existing column -- main.widen_windows_key.)
+    windows_key: Mapped[str | None] = mapped_column(String(255), nullable=True, sort_order=1001)
+
 
 class Peripheral(RegisterItemBase):
     __tablename__ = "peripherals"
@@ -130,6 +137,15 @@ class Software(RegisterItemBase):
     # table, and a different column order would make ensure_register_column_order
     # rebuild the table.
     start_date: Mapped[str | None] = mapped_column(String(20), nullable=True, sort_order=1000)
+    # A new entry made to renew an expired software (same Software Name and
+    # Serial Number): that software's id. When the entry is verified, the
+    # expired record is overwritten with it and the entry goes
+    # (crud.apply_renewal). Sorted last, added by startup like start_date.
+    renews_id: Mapped[str | None] = mapped_column(String(36), nullable=True, sort_order=1001)
+    # The daily renewal reminder is stopped for this software: the Renewal
+    # Date it was stopped for. Once renewed (a new date) it no longer applies.
+    # (crud.reminders_muted; app/renewals.py.) Sorted last, added by startup.
+    reminder_muted_for: Mapped[str | None] = mapped_column(String(20), nullable=True, sort_order=1002)
 
 
 class PeripheralLink(Base):
@@ -323,6 +339,14 @@ class AssetType(MasterBase):
     # (app.type_codes; set from the records using it when first added).
     used_for: Mapped[str | None] = mapped_column(String(12), nullable=True, sort_order=102)
 
+    # Peripheral types: when the number In Stock falls to this or fewer, the
+    # restock alert is emailed (app.stock_alerts). Blank = not watched.
+    restock_threshold: Mapped[int | None] = mapped_column(Integer, nullable=True, sort_order=103)
+    # When the "stock is low" alert went out for the current drop (UTC ISO
+    # time); cleared once stock is back above the threshold, so each drop
+    # alerts once.
+    stock_low_since: Mapped[str | None] = mapped_column(String(40), nullable=True, sort_order=104)
+
 
 class AssetStatus(MasterBase):
     __tablename__ = "asset_statuses"
@@ -407,6 +431,16 @@ class NotificationSettings(Base):
     software_head_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     software_cc_emails: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     activity_cleared_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+    # Peripheral restock alerts (app.stock_alerts): their own recipients, an
+    # alert as soon as a type runs low, and a daily report at stock_time.
+    stock_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    stock_recipients: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    stock_time: Mapped[str] = mapped_column(String(5), nullable=False, default="09:00")
+    last_stock_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    # Where "Open in IT Asset Engine" in the stock emails goes (blank: the app
+    # address + /inventory?register=peripheral).
+    stock_link: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
 
 class RenewalNotice(Base):

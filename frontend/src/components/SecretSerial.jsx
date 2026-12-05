@@ -1,13 +1,18 @@
 import { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { errorMessage } from '../api';
-import { isSerialMask, revealSerial, useSerialAccess } from '../lib/serialAccess';
+import { SECRET_REGISTER, isSerialMask, revealSerial, useSerialAccess } from '../lib/serialAccess';
 import './SecretSerial.css';
 
-// A Serial Number as shown in lists and on records. For a software the server
-// sends it masked (XXXX); a profile allowed under Admin controls gets an eye
-// button to see it, and again to hide it. Anything else is shown as it is.
-const SecretSerial = ({ record, className = 'serial-mono' }) => {
+// A Serial Number -- or, with field="windowsKey", a Windows activation key --
+// as shown in lists and on records. A hidden key (a software's serial, an
+// asset's Windows key) comes from the server masked (XXXX); a profile allowed
+// under Admin controls gets an eye button to see it, and again to hide it.
+// Anything else is shown as it is.
+const WHAT = { srl: 'serial number', windowsKey: 'Windows activation key' };
+
+const SecretSerial = ({ record, className = 'serial-mono', field = 'srl' }) => {
+  const what = WHAT[field] || 'value';
   const canReveal = useSerialAccess();
   const [shown, setShown] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -19,8 +24,9 @@ const SecretSerial = ({ record, className = 'serial-mono' }) => {
     setShown(null);
   }
   if (!canReveal && shown !== null) setShown(null);
-  const value = record?.srl;
-  const masked = record?.register === 'software' && (record?.srlMasked || isSerialMask(value));
+  const value = record?.[field];
+  const masked = record?.register === SECRET_REGISTER[field]
+    && (record?.[`${field}Masked`] || isSerialMask(value));
 
   if (!masked) return <span className={className}>{value}</span>;
 
@@ -31,9 +37,9 @@ const SecretSerial = ({ record, className = 'serial-mono' }) => {
     setBusy(true);
     setProblem('');
     try {
-      setShown(await revealSerial(record.id));
+      setShown(await revealSerial(record.id, field));
     } catch (err) {
-      setProblem(errorMessage(err, 'Could not show the serial number.'));
+      setProblem(errorMessage(err, `Could not show the ${what}.`));
     } finally {
       setBusy(false);
     }
@@ -43,7 +49,7 @@ const SecretSerial = ({ record, className = 'serial-mono' }) => {
   return (
     <span className="secret-serial" onClick={stop} onKeyDown={stop} onPointerDown={stop}>
       <span className={`${className}${shown === null ? ' secret-serial-mask' : ''}`}
-        title={shown === null ? 'Serial number hidden' : undefined}>
+        title={shown === null ? `${what[0].toUpperCase()}${what.slice(1)} hidden` : undefined}>
         {shown === null ? value : shown}
       </span>
       {canReveal && (
@@ -52,8 +58,8 @@ const SecretSerial = ({ record, className = 'serial-mono' }) => {
           className="secret-serial-eye"
           onClick={toggle}
           disabled={busy}
-          title={shown === null ? 'Show the serial number (recorded in the Activity Log)' : 'Hide it again'}
-          aria-label={shown === null ? 'Show the serial number' : 'Hide the serial number'}
+          title={shown === null ? `Show the ${what} (recorded in the Activity Log)` : 'Hide it again'}
+          aria-label={shown === null ? `Show the ${what}` : `Hide the ${what}`}
         >
           {shown === null ? <Eye size={13} /> : <EyeOff size={13} />}
         </button>

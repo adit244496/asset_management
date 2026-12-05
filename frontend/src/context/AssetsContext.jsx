@@ -17,12 +17,16 @@ function normalizeAsset(raw) {
   rec.id = raw?.id;
   [
     'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'isDeleted', 'register',
-    'linkedPeripherals', 'linkedAssets', 'previousStatus',
+    'linkedPeripherals', 'linkedAssets', 'linkedAssetText', 'previousStatus',
     'verification', 'verifiedBy', 'verifiedAt', 'verificationNote',
     'srlMasked',
+    'windowsKeyMasked',
     'expired',
     'lifecycle',
     'pendingApproval',
+    'renewsId',
+    'renewsAssetId',
+    'remindersMuted',
   ].forEach((k) => {
     if (raw?.[k] !== undefined) rec[k] = raw[k];
   });
@@ -135,15 +139,11 @@ export function AssetsProvider({ children }) {
     if (res.data?.approvalRequested) saved.approvalRequested = res.data.approvalRequested;
     // Sold now: what happened to its linked peripherals (to stock / scrapped).
     if (res.data?.linkedReleased) saved.linkedReleased = res.data.linkedReleased;
+    // Untagged and chosen to be scrapped: scrapped, or sent for approval.
+    if (res.data?.scrapApprovalRequested) saved.scrapApprovalRequested = res.data.scrapApprovalRequested;
+    if (res.data?.peripheralsScrapped) saved.peripheralsScrapped = res.data.peripheralsScrapped;
     return saved;
   }, [base, refresh, syncMasters, forgetLinkedPeripherals]);
-
-  const updateAssets = useCallback(async (ids, changes) => {
-    const res = await api.patch(`${base}/bulk`, { ids, changes });
-    await refresh();
-    syncMasters();
-    return res.data;
-  }, [base, refresh, syncMasters]);
 
   const deleteAsset = useCallback(async (id) => {
     await api.delete(`${base}/${encodeURIComponent(id)}`);
@@ -290,7 +290,6 @@ export function AssetsProvider({ children }) {
     invalidateAll,
     createAsset,
     updateAsset,
-    updateAssets,
     deleteAsset,
     deleteAssets,
     purgeAsset,
@@ -306,7 +305,7 @@ export function AssetsProvider({ children }) {
     filterOptionsFor,
     formOptionsFor,
   }), [register, setRegister, assets, loading, error, refresh, invalidateAll, createAsset, updateAsset,
-    updateAssets, deleteAsset, deleteAssets, purgeAsset, restoreAsset, assetHistory, fetchRecord,
+    deleteAsset, deleteAssets, purgeAsset, restoreAsset, assetHistory, fetchRecord,
     registerHistory, lookupAsset, assetQrCodes, clearAllAssets, bulkImport, optionsFor,
     filterOptionsFor, formOptionsFor]);
 

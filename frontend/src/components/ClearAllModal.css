@@ -17,3 +17,157 @@
 .clear-warning li {
   margin-bottom: 4px;
 }
+
+/* Deleting a user: the assets they hold, and where each one goes. */
+.holdings {
+  margin-bottom: 14px;
+  padding: 11px 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  font-size: 12.5px;
+}
+
+.holdings-head {
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.holdings-head strong {
+  color: var(--text-primary);
+}
+
+.holdings-all {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* Each asset: a "Send to stock" tick box, then the name search (greyed out
+   while the box is ticked). */
+.holdings-choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 10px;
+}
+
+.holdings-stock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.holdings-stock input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* The suggestions float over the rows below instead of pushing them down. */
+.holdings .picker {
+  position: relative;
+}
+
+.holdings .picker-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+}
+
+.holdings .picker input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.holdings-table td:last-child {
+  width: 55%;
+}
+
+/* Phones and narrow windows: each asset is a block -- the asset, then
+   "Send to stock", then a full-width name search (and its suggestions). */
+@media (max-width: 640px) {
+
+  .holdings-table,
+  .holdings-table tbody,
+  .holdings-table tr,
+  .holdings-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .holdings-table tr {
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .holdings-table td,
+  .holdings-table td:last-child {
+    width: 100%;
+    padding: 0;
+    border-top: 0;
+  }
+
+  .holdings-table td+td {
+    margin-top: 8px;
+  }
+
+  .holdings-choice,
+  .holdings-all {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .holdings-all {
+    white-space: normal;
+  }
+
+  .holdings .picker-list {
+    max-height: 200px;
+  }
+
+  .holdings .picker-name,
+  .holdings .picker-meta {
+    overflow-wrap: anywhere;
+  }
+}
+
+.holdings-table td.holdings-unset .picker input:not(:disabled) {
+  border-color: var(--warning, #d97706);
+}
+
+.holdings-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.holdings-table td {
+  padding: 6px 6px 6px 0;
+  border-top: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.holdings-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.holdings-linked {
+  color: var(--warning, #b45309);
+}
+
+.holdings-stock:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

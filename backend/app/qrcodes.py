@@ -28,8 +28,7 @@ def qr_payload(asset: Asset) -> str:
         _line("Srl: ", secret_serials.shown(asset)),
         _line("Tag: ", asset.service_tag),
         _line("Type: ", asset.type),
-        _line("PO: ", asset.po_no),
-        _line("DOP: ", asset.dop),
+        # (No PO number or date of purchase on the label.)
         _line("Wty: ", asset.warranty_end),
         _line("Notes: ", asset.comments, MAX_FREE_TEXT),
     ]

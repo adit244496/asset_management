@@ -1,10 +1,14 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import api, { errorMessage } from '../api';
+import { useAuth } from '../context/AuthContext';
 import './UserModal.css';
 
 // typeView (Type only): the list it is added to -- { key: 'asset' | 'peripheral', label, other }.
 const MasterOptionModal = ({ category, label, option, onClose, onSaved, typeView = null }) => {
+  // A type's abbreviation is chosen by a superadmin only; anyone else's new
+  // type gets one made up from its name.
+  const { isSuperadmin } = useAuth();
   const isEdit = !!option;
   const [name, setName] = useState(option?.name || '');
   const [description, setDescription] = useState(option?.description || '');
@@ -45,7 +49,7 @@ const MasterOptionModal = ({ category, label, option, onClose, onSaved, typeView
       return;
     }
     const codePart = {
-      ...(hasCode && (cleanCode || !isEdit) ? { code: cleanCode } : {}),
+      ...(hasCode && isSuperadmin && (cleanCode || !isEdit) ? { code: cleanCode } : {}),
       ...(hasCode ? { usedFor } : {}),
     };
 
@@ -128,14 +132,18 @@ const MasterOptionModal = ({ category, label, option, onClose, onSaved, typeView
                   className="field-input serial-mono"
                   type="text"
                   maxLength={3}
-                  value={code}
-                  placeholder={isEdit ? '' : 'Left blank: first 3 letters (DES, then DE1 …)'}
+                  value={isSuperadmin ? code : ''}
+                  disabled={!isSuperadmin}
+                  placeholder={!isSuperadmin ? 'Made up from the name (DES, then DE1 …)'
+                    : isEdit ? '' : 'Left blank: first 3 letters (DES, then DE1 …)'}
                   onChange={(e) => setCode(e.target.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase())}
                 />
                 <div className="field-hint">
                   Starts the ID of every new asset or peripheral of this type
-                  {cleanCode ? <> &mdash; <strong>{cleanCode}_00001</strong>, {cleanCode}_00002 &hellip;</> : null}.
-                  {' '}Exactly 3 letters or digits; each type needs its own.
+                  {isSuperadmin && cleanCode
+                    ? <> &mdash; <strong>{cleanCode}_00001</strong>, {cleanCode}_00002 &hellip;</> : null}.
+                  {isSuperadmin ? ' Exactly 3 letters or digits; each type needs its own.'
+                    : ' Only a superadmin can choose or change an abbreviation.'}
                 </div>
               </div>
             )}
@@ -160,8 +168,8 @@ const MasterOptionModal = ({ category, label, option, onClose, onSaved, typeView
 
             {hasCode && !isEdit && (
               <div className="banner banner-warning">
-                Check the name and abbreviation: a type cannot be edited once it is added. To
-                change it later it has to be deleted and added again.
+                Check the name: a type cannot be edited once it is added. To change it later it
+                has to be deleted and added again (a superadmin can change its abbreviation).
               </div>
             )}
 

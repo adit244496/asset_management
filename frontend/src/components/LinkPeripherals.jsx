@@ -11,7 +11,11 @@ const CONFIRM_MS = 1800;
 
 const GLARE_MS = 4000;
 
-const LinkPeripherals = forwardRef(({ value = [], onChange, disabled = false, highlight = false }, ref) => {
+// `onBeforeRemove(peripheral)`: asked before one is unlinked -- resolves true
+// to go ahead (e.g. once its new status is chosen), false to keep it.
+const LinkPeripherals = forwardRef(({
+  value = [], onChange, disabled = false, highlight = false, onBeforeRemove = null,
+}, ref) => {
   const { lookupAsset, meta } = useAssets();
   const [text, setText] = useState('');
   const [armed, setArmed] = useState(false);
@@ -191,7 +195,9 @@ const LinkPeripherals = forwardRef(({ value = [], onChange, disabled = false, hi
     }
   };
 
-  const remove = (id) => {
+  const remove = async (id) => {
+    const peripheral = value.find((p) => p.id === id);
+    if (onBeforeRemove && peripheral && !(await onBeforeRemove(peripheral))) return;
     onChange(value.filter((p) => p.id !== id));
     setNote(null);
   };

@@ -1,5 +1,5 @@
 import { formatDate, formatDateTime, formatIfDate, todayIST } from './dates';
-import { fieldLabel } from './historyGroups';
+import { addedComment, fieldLabel, untagReasonChange } from './historyGroups';
 
 export const CATEGORY_LABELS = {
   auth: 'Passwords',
@@ -60,6 +60,12 @@ export const roleLabel = (row) => {
 export function changeText(row) {
   if (row.source === 'register' && row.action === 'verified' && row.field === 'sapId') {
     return `Into the register without verification — it has SAP ID ${dash(row.newValue)}`;
+  }
+  if (row.source === 'register' && row.field === 'comments') {
+    const reason = untagReasonChange(row.oldValue, row.newValue);
+    if (reason) return `Untagged because: ${reason}`;
+    const added = addedComment(row.oldValue, row.newValue);
+    if (added) return `Added comment: ${added}`;
   }
   if (row.source === 'register' && row.field) {
     return `${fieldLabel(row.field, row.category)}: ${dash(formatIfDate(row.oldValue))} → ${dash(formatIfDate(row.newValue))}`;

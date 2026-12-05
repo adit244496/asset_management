@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, ArrowRightLeft, History, Link2, Pencil, QrCode, Tag, UserPlus,
+  ArrowLeft, ArrowRightLeft, Bell, BellOff, History, Link2, Pencil, QrCode, Tag, UserPlus,
 } from 'lucide-react';
-import { errorMessage } from '../api';
+import api, { errorMessage } from '../api';
 import AssetDetail from '../components/AssetDetail';
 import AssetModal from '../components/AssetModal';
 import Banner from '../components/Banner';
@@ -21,7 +21,7 @@ import './RecordPage.css';
 const RecordPage = () => {
   const { register: registerParam, id } = useParams();
   const { fetchRecord, setRegister } = useAssets();
-  const { canWrite, canEdit } = useAuth();
+  const { canWrite, canEdit, canEditExpired } = useAuth();
 
   const register = isRegisterKey(registerParam) ? registerParam : ASSET;
   const meta = registerOf(register);
@@ -51,6 +51,29 @@ const RecordPage = () => {
   useEffect(() => { load(); }, [load, liveTick]);
 
   useEffect(() => { setRegister(register); }, [register, setRegister]);
+
+  // An expired software: stop (or resume) its daily renewal reminder email --
+  // superadmin and verifier, who may edit expired software.
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const reminderSwitch = register === SOFTWARE && canEditExpired && record && !record.isDeleted
+    && (record.expired || record.remindersMuted);
+  const setReminders = async (on) => {
+    setReminderBusy(true);
+    try {
+      await api.post(`/softwares/${encodeURIComponent(record.id)}/reminders`, { on });
+      setBanner({
+        text: on
+          ? `The daily renewal reminder for ${record.assetId} is on again — it is in the next reminder email.`
+          : `Daily renewal reminder stopped for ${record.assetId}.`,
+        kind: 'success',
+      });
+      await load();
+    } catch (err) {
+      setBanner({ text: errorMessage(err, 'Could not change the reminder.'), kind: 'error' });
+    } finally {
+      setReminderBusy(false);
+    }
+  };
 
   const spare = register === ASSET && isInStock(record?.status);
   const sellable = register === ASSET && record && !record.isDeleted && !record.pendingApproval
@@ -92,11 +115,24 @@ const RecordPage = () => {
           ))}
           {canEdit && (
             <button type="button" className="btn-secondary" onClick={() => setEditing(true)}
-              disabled={editLockedAsExpired(record, register)}
-              title={editLockedAsExpired(record, register) ? EXPIRED_EDIT_NOTE : undefined}>
+              disabled={editLockedAsExpired(record, register, canEditExpired)}
+              title={editLockedAsExpired(record, register, canEditExpired) ? EXPIRED_EDIT_NOTE : undefined}>
               <Pencil size={14} /> Edit
             </button>
           )}
+          {reminderSwitch && (record.remindersMuted ? (
+            <button type="button" className="btn-secondary record-reminder-btn" disabled={reminderBusy}
+              onClick={() => setReminders(true)}
+              title="Put this software back into the daily renewal reminder email">
+              <Bell size={14} /> Resume daily reminder
+            </button>
+          ) : (
+            <button type="button" className="btn-secondary record-reminder-btn" disabled={reminderBusy}
+              onClick={() => setReminders(false)}
+              title="Leave this expired software out of the daily renewal reminder email">
+              <BellOff size={14} /> Stop daily reminder
+            </button>
+          ))}
           {canWrite && sellable && (
             <button type="button" className="btn-secondary" onClick={() => setSelling(true)}>
               <Tag size={14} /> Sell
@@ -114,6 +150,14 @@ const RecordPage = () => {
       </div>
 
       <Banner banner={banner} onDismiss={() => setBanner(null)} />
+
+      {register === SOFTWARE && record.remindersMuted && (
+        <div className="banner banner-info record-reminder-off">
+          <BellOff size={14} /> The daily renewal reminder email is stopped for this software
+          {canEditExpired ? ' — resume it with the button above.' : '.'} It starts again once it is
+          renewed (a new Renewal Date).
+        </div>
+      )}
 
       <div className="panel">
         <AssetDetail

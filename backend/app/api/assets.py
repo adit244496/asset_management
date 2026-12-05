@@ -109,6 +109,101 @@ def make_blueprint(register: Register) -> Blueprint:
                 ids.append(v)
         return ids, None
 
+    def read_release(db, asset, data, link_ids, current_user):
+        """`peripheralRelease`: [{id, status, comments}] -- for each peripheral
+        untagged by this save, the status it is left with, and why it was
+        untagged ("comments": kept as "<its comment>, Untagged Because: <why>").
+        {id, scrap: true, comments} (or status SCRAP) scraps it instead, as the
+        Scrap button would -- admins only.
+        Returns ({peripheral id: {...}}, [ids to scrap], errors)."""
+        raw = data.pop("peripheralRelease", None)
+        if raw in (None, []):
+            return {}, [], []
+        if not is_assets or not isinstance(raw, list):
+            return {}, [], ["peripheralRelease must be a list of {id, status, comments} for untagged peripherals"]
+        current = {p.id: p for p in crud.linked_peripherals(db, asset.id)}
+        kept = set(link_ids) if link_ids is not None else set(current)
+        out, scrap, errors = {}, [], []
+        for item in raw:
+            pid = str((item or {}).get("id") or "")
+            peripheral = current.get(pid)
+            if peripheral is None or pid in kept:
+                errors.append("A peripheral given a status on untagging is not being untagged from "
+                              f"{asset.asset_id}.")
+                continue
+            chosen = {"status": str(item.get("status") or "").strip()}
+            label = crud.peripheral_label(peripheral)
+            # Why it was untagged: kept after the peripheral's own comment as
+            # "<comment>, Untagged Because: <why>". One reason at a time --
+            # untagging again edits it (an empty one removes it).
+            if "comments" in item:
+                base, reason = crud.split_untag_comment(peripheral.comments)
+                note = str(item.get("comments") or "").strip()
+                combined = crud.join_untag_comment(base, note)
+                if combined == str(peripheral.comments or "").strip() or (not note and not reason):
+                    combined = None   # nothing to change
+                if combined is not None and len(combined) > crud.COMMENTS_MAX_LENGTH:
+                    errors.append(f"{label}: its comments would be too long with this reason "
+                                  f"(at most {crud.COMMENTS_MAX_LENGTH} characters in all). "
+                                  "Shorten the reason.")
+                    continue
+                if combined is not None:
+                    chosen["comments"] = combined
+            if item.get("scrap") or chosen["status"].upper() == crud.SCRAP_STATUS:
+                if not roles.can_write(current_user.role):
+                    errors.append(f"{label}: only an admin or superadmin can scrap a peripheral.")
+                elif not crud.is_verified(peripheral):
+                    errors.append(f"{label} is waiting in Verification. Verify it before scrapping it.")
+                elif crud.is_sold(peripheral.status):
+                    errors.append(f"{label} was sold, so it cannot be scrapped.")
+                else:
+                    problem = approvals.first_frozen_error(db, [peripheral])
+                    if problem:
+                        errors.append(problem)
+                    else:
+                        chosen.pop("status")
+                        out[pid] = chosen
+                        scrap.append(pid)
+                continue
+            if not chosen["status"]:
+                errors.append(f"{label}: choose its status.")
+                continue
+            problems = crud.validate_asset_fields(chosen, partial=True, register=registers.PERIPHERALS,
+                                                  current_status=peripheral.status, current=peripheral)
+            reserved = crud.reserved_status_error(chosen["status"], peripheral.status)
+            if reserved:
+                problems = [*problems, reserved]
+            if problems:
+                errors.extend(f"{label}: {p}" for p in problems)
+                continue
+            out[pid] = chosen
+        return out, scrap, errors
+
+    def scrap_untagged(db, unlinked, scrap_ids, current_user, asset):
+        """Untagged and chosen to be scrapped: scrapped as the Scrap button
+        would (IT-head approval first when that is on). Returns
+        (scrapped asset ids, approval request or None)."""
+        items = [p for p in unlinked if p.id in set(scrap_ids) and not p.is_deleted]
+        if not items:
+            return [], None
+        mode = approvals.current_mode(db)
+        reason = f"Untagged from {asset.asset_id} to be scrapped"
+        if mode == "approve":
+            # (Already set to In Stock on untagging -- see update_asset.)
+            req = approvals.create_request(db, kind=approvals.SCRAP, register=registers.PERIPHERALS,
+                                           items=items, user=current_user, reason=reason)
+            activity.note(target=asset.asset_id,
+                          summary="Asked the IT head to approve scrapping "
+                                  + ", ".join(p.asset_id for p in items))
+            return [], req
+        for p in items:
+            crud.delete_asset(db, p, current_user.username)
+        if mode == "inform":
+            approvals.notify_done(approvals.SCRAP, registers.PERIPHERALS, items, current_user.username, reason)
+        activity.note(target=asset.asset_id,
+                      summary=f"Untagged and scrapped {', '.join(p.asset_id for p in items)}")
+        return [p.asset_id for p in items], None
+
     def link_warning(result):
         n = len(result["missing"])
         return (f"{n} scanned code(s) matched no peripheral and were not linked. "
@@ -154,8 +249,11 @@ def make_blueprint(register: Register) -> Blueprint:
     @require_write
     def create_asset(current_user):
         data = request.get_json(silent=True) or {}
-        if is_software:
-            secret_serials.drop_mask(data)  # a cloned XXXX is not a serial number
+        # A cloned XXXX is not a key (a software's serial, an asset's Windows key).
+        secret_serials.drop_mask(data, register.key)
+        # Software: "renews" -- the id of an expired software (same name and
+        # serial) this entry renews once it is verified.
+        renews = str(data.pop("renews", None) or "").strip() if is_software else ""
         errors = crud.validate_asset_fields(data, partial=False, register=register)
         reserved = crud.reserved_status_error(data.get("status"))
         if reserved:
@@ -164,6 +262,13 @@ def make_blueprint(register: Register) -> Blueprint:
             taken = crud.duplicate_srl_error(db, data, register=register)
             if taken:
                 errors = [*errors, taken]
+            target = None
+            if renews:
+                target = next((t for t in crud.expired_renewal_matches(db, data.get("assetTag"), data.get("srl"))
+                               if t.id == renews), None)
+                if target is None:
+                    errors = [*errors, "The software chosen to renew is no longer an expired software "
+                                       "with this Software Name and Serial Number. Choose again."]
             wrong_type = crud.type_use_error(db, register, data)
             if wrong_type:
                 errors = [*errors, wrong_type]
@@ -174,6 +279,13 @@ def make_blueprint(register: Register) -> Blueprint:
                 return jsonify({"detail": errors}), 422
 
             asset = crud.create_asset(db, data, current_user.username, register)
+            if target is not None:
+                asset.renews_id = target.id
+                db.commit()
+                db.refresh(asset)
+                activity.note(target=asset.asset_id,
+                              summary=f"Entered {asset.asset_id} to renew expired {target.asset_id} "
+                                      "(overwrites it once verified)")
             joiners.check(db, [(asset, None)], current_user.username)
             notices.registered(db, [asset], current_user.username, "entered")
             notices.awaiting_verification(db, [asset], current_user.username, "entered")
@@ -182,9 +294,56 @@ def make_blueprint(register: Register) -> Blueprint:
                 links = crud.link_peripherals(db, asset, link_ids, current_user.username)
                 db.commit()
             body = serialize_one(db, asset)
+            if target is not None:
+                body["renewsAssetId"] = target.asset_id
             if links and links["missing"]:
                 body["linkWarning"] = link_warning(links)
             return jsonify(body), 201
+
+    if is_software:
+        @bp.route("/expired-matches", methods=["POST"])
+        @token_required
+        @require_write
+        def expired_matches(current_user):
+            """Expired softwares with this Software Name and Serial Number:
+            what a new entry may renew (Data Entry asks which). POST, so the
+            serial is not written into URLs and server logs."""
+            body = request.get_json(silent=True) or {}
+            with get_db() as db:
+                hits = crud.expired_renewal_matches(db, body.get("name"), body.get("srl"))
+                return jsonify({"items": [crud.renewal_dict(t) for t in hits]})
+
+        @bp.route("/<asset_id>/reminders", methods=["POST"])
+        @token_required
+        def set_reminders(current_user, asset_id):
+            """{"on": false} stops the daily renewal reminder email for this
+            expired software (for its current Renewal Date); {"on": true}
+            resumes it. Superadmin and verifier -- who may edit expired
+            software."""
+            if not roles.can_edit_expired(current_user.role):
+                activity.note(summary="Refused: stop/resume a software's renewal reminder")
+                return jsonify({"detail": "Only a superadmin or a verifier can stop or resume a "
+                                          "software's renewal reminder."}), 403
+            data = request.get_json(silent=True) or {}
+            if not isinstance(data.get("on"), bool):
+                return jsonify({"detail": 'Send {"on": true} to resume or {"on": false} to stop.'}), 422
+            on = data["on"]
+            with get_db() as db:
+                item = crud.get_asset(db, asset_id, register)
+                if item is None or item.is_deleted:
+                    return jsonify({"detail": f"{Noun} not found"}), 404
+                if not on and not crud.licence_expired(item):
+                    return jsonify({"detail": f"{item.asset_id} has not expired, so there is no daily "
+                                              "reminder to stop."}), 409
+                changed = crud.reminders_muted(item) == on
+                crud.set_reminders(db, item, on, current_user.username)
+                if changed:
+                    from app.datefmt import display_date
+                    activity.note(target=item.asset_id,
+                                  summary=(f"Resumed the daily renewal reminder for {item.asset_id}" if on else
+                                           f"Stopped the daily renewal reminder for {item.asset_id} "
+                                           f"(expired {display_date(item.warranty_end)})"))
+                return jsonify(serialize_one(db, item))
 
     @bp.route("/<asset_id>", methods=["GET"])
     @token_required
@@ -200,15 +359,14 @@ def make_blueprint(register: Register) -> Blueprint:
     @require_edit
     def update_asset(current_user, asset_id):
         data = request.get_json(silent=True) or {}
-        if is_software:
-            # The form shows the licence key as XXXX; sent back unchanged, it
-            # means "keep the saved one".
-            secret_serials.drop_mask(data)
+        # The form shows a hidden key (a software's licence key, an asset's
+        # Windows key) as XXXX; sent back unchanged, it means "keep the saved one".
+        secret_serials.drop_mask(data, register.key)
         with get_db() as db:
             asset = crud.get_asset(db, asset_id, register)
             if asset is None:
                 return jsonify({"detail": f"{Noun} not found"}), 404
-            if crud.software_expired(asset):
+            if crud.expired_locked_for(asset, current_user.role):
                 activity.note(target=asset.asset_id, summary="Refused: edit an expired software")
                 return jsonify({"detail": [crud.expired_edit_error(asset)], "code": "expired"}), 409
             if (asset.verification == crud.REJECTED and asset.created_by
@@ -232,11 +390,22 @@ def make_blueprint(register: Register) -> Blueprint:
             link_ids, link_error = read_link_ids(data)
             if link_error:
                 errors = [*errors, link_error]
+            release, scrap_ids, release_errors = read_release(db, asset, data, link_ids, current_user)
+            errors = [*errors, *release_errors]
             if errors:
                 return jsonify({"detail": errors}), 422
             refused = frozen(db, [asset])
             if refused:
                 return refused
+            # An asset goes to stock only once its peripherals are untagged.
+            if "status" in data:
+                blockers = crud.stock_blockers(db, asset, data.get("status"), link_ids)
+                if blockers:
+                    activity.note(target=asset.asset_id,
+                                  summary=f"Refused: send {asset.asset_id} to stock with peripherals linked")
+                    return jsonify({"detail": [crud.stock_blocked_message(asset, blockers)],
+                                    "code": "untag_first",
+                                    "peripherals": [p.asset_id for p in blockers]}), 422
 
             sale = selling(asset, data.get("status"))
             # Selling an asset: its linked peripherals go to stock -- or are
@@ -272,13 +441,31 @@ def make_blueprint(register: Register) -> Blueprint:
                 notices.awaiting_verification(db, [asset], current_user.username, "resubmitted")
             released = getattr(asset, "sale_released", None)
             links = None
-            # A sold asset keeps no peripherals: the form's link list is not re-applied.
+            # A sold asset keeps no peripherals: the form's link list is not
+            # re-applied (they went to stock). Untagged ones get the status and
+            # comments chosen for them.
+            scrapped, scrap_req = [], None
             if link_ids is not None and released is None and not crud.is_sold(asset.status):
-                links = crud.link_peripherals(db, asset, link_ids, current_user.username)
+                if scrap_ids and approvals.current_mode(db) == "approve":
+                    # Off the asset, so back with IT (In Stock) until the IT head
+                    # decides on scrapping it.
+                    stock = crud.in_stock_status(db)
+                    for pid in scrap_ids:
+                        release[pid] = {**release.get(pid, {}), "status": stock}
+                links = crud.link_peripherals(db, asset, link_ids, current_user.username,
+                                              release=release)
                 db.commit()
+                if scrap_ids:
+                    scrapped, scrap_req = scrap_untagged(db, links["unlinked"], scrap_ids,
+                                                         current_user, asset)
+                    db.refresh(asset)
             if sale and mode == "inform":
                 approvals.notify_done(approvals.SALE, register, [asset], current_user.username)
             body = serialize_one(db, asset)
+            if scrapped:
+                body["peripheralsScrapped"] = scrapped
+            if scrap_req is not None:
+                body["scrapApprovalRequested"] = approvals.request_dict(scrap_req, with_items=False)
             if links and links["missing"]:
                 body["linkWarning"] = link_warning(links)
             if released is not None:
@@ -468,104 +655,8 @@ def make_blueprint(register: Register) -> Blueprint:
                 "asset": serialize_one(db, asset),
             })
 
-    @bp.route("/bulk", methods=["PATCH"])
-    @token_required
-    @require_write
-    def bulk_update(current_user):
-        data = request.get_json(silent=True) or {}
-        ids = data.get("ids")
-        raw_changes = data.get("changes")
-
-        if not isinstance(ids, list) or not ids:
-            return jsonify({"detail": [f"ids must be a non-empty list of {register.noun} ids"]}), 422
-        if not isinstance(raw_changes, dict):
-            return jsonify({"detail": ["changes must be an object of field -> value"]}), 422
-
-        changes = {
-            key: value for key, value in raw_changes.items()
-            if key in crud.fields_for(register)
-            and key not in crud.SERVER_ASSIGNED_KEYS
-            and str(value or "").strip()
-        }
-        if not changes:
-            return jsonify({"detail": ["No fields to change."]}), 422
-        if "srl" in changes:
-            return jsonify({
-                "detail": ["Srl No. identifies one device and cannot be set on several "
-                           f"{register.plural} at once. Use Scan serial numbers instead."],
-            }), 422
-        if "sapId" in changes:
-            return jsonify({
-                "detail": [f"SAP ID identifies one {register.noun} in SAP and cannot be set on "
-                           f"several {register.plural} at once. Edit each record instead."],
-            }), 422
-
-        errors = crud.validate_asset_fields(changes, partial=True, register=register)
-        reserved = crud.reserved_status_error(changes.get("status"))
-        if reserved:
-            errors = [*errors, reserved]
-        if errors:
-            return jsonify({"detail": errors}), 422
-
-        with get_db() as db:
-            wrong_type = crud.type_use_error(db, register, changes)
-            if wrong_type:
-                return jsonify({"detail": [wrong_type]}), 422
-            assets = [a for a in (crud.get_asset(db, i, register) for i in ids)
-                      if a is not None and crud.is_verified(a)]
-            missing = len(ids) - len(assets)
-            live = [a for a in assets if not a.is_deleted]
-            skipped_deleted = len(assets) - len(live)
-            if not live:
-                return jsonify({
-                    "detail": [f"None of the selected {register.plural} can be edited."],
-                }), 422
-            refused = frozen(db, live)
-            if refused:
-                return refused
-            expired = [a for a in live if crud.software_expired(a)]
-            if expired:
-                ids_text = ", ".join(a.asset_id for a in expired[:10]) + (" …" if len(expired) > 10 else "")
-                return jsonify({
-                    "detail": [f"{len(expired)} of the selected {register.plural} "
-                               f"{'has' if len(expired) == 1 else 'have'} expired -- the Renewal Date has "
-                               f"passed -- and cannot be edited: {ids_text}. Untick "
-                               f"{'it' if len(expired) == 1 else 'them'} and try again."],
-                    "code": "expired",
-                }), 409
-
-            sold_now = [a for a in live if selling(a, changes.get("status"))]
-            mode = approvals.current_mode(db) if sold_now else "off"
-            if sold_now and mode == "approve":
-                req = approvals.create_request(
-                    db, kind=approvals.SALE, register=register, items=live, user=current_user,
-                    reason=data.get("approvalReason") or "", changes=changes)
-                activity.note(target=register.plural,
-                              summary=f"Asked the IT head to approve marking {len(live)} "
-                                      f"{register.plural} as {changes.get('status')}")
-                return jsonify({
-                    "updated": 0, "unchanged": 0, "skippedDeleted": skipped_deleted,
-                    "notFound": missing, "fields": sorted(changes),
-                    "approvalRequested": approvals.request_dict(req, with_items=False),
-                }), 202
-
-            holders_before = [(a, a.user) for a in live]
-            changed = crud.update_assets(db, live, changes, current_user.username)
-            joiners.check(db, holders_before, current_user.username)
-            if sold_now and mode == "inform":
-                approvals.notify_done(approvals.SALE, register, sold_now, current_user.username)
-            activity.note(
-                target=register.plural,
-                summary=(f"Bulk-edited {changed} {register.plural}: "
-                         f"set {', '.join(sorted(changes))}"),
-            )
-            return jsonify({
-                "updated": changed,
-                "unchanged": len(live) - changed,
-                "skippedDeleted": skipped_deleted,
-                "notFound": missing,
-                "fields": sorted(changes),
-            })
+    # (Editing several records at once -- PATCH /bulk, "Edit selected" -- was
+    # removed: each record is edited on its own.)
 
     @bp.route("/bulk-delete", methods=["POST"])
     @token_required
@@ -860,7 +951,10 @@ def make_blueprint(register: Register) -> Blueprint:
             # editable before the import): all checked first, nothing imported
             # if one is unusable.
             chosen = None
-            if register in registers.HARDWARE and unknown_masters == crud.UNKNOWN_INCLUDE:
+            # Abbreviations picked for new types: a superadmin's only -- anyone
+            # else's new types get the ones made up from their names.
+            if (register in registers.HARDWARE and unknown_masters == crud.UNKNOWN_INCLUDE
+                    and current_user.role == roles.SUPERADMIN):
                 from app import type_codes
                 chosen, problems = type_codes.check_chosen_codes(db, data.get("typeCodes"))
                 if problems:
@@ -923,22 +1017,62 @@ def make_blueprint(register: Register) -> Blueprint:
                 return jsonify({"canReveal": secret_serials.can_reveal(db, current_user.role),
                                 "mask": secret_serials.MASK})
 
+    # The register's hidden keys: a software's Serial Number, an asset's
+    # Windows activation key (app/secret_serials.py).
+    secrets = secret_serials.secret_fields(register.key)
+    if secrets:
+        reply_key = {secret_serials.SERIAL_FIELD: "serials",
+                     secret_serials.WINDOWS_KEY_FIELD: "windowsKeys"}
+
+        @bp.route("/serials", methods=["POST"])
+        @token_required
+        @require_superadmin
+        def export_serials(current_user):
+            """The Report download by a superadmin: the real hidden keys of the
+            rows being downloaded ({"serials" | "windowsKeys": {id: key}}).
+            Every other profile's download keeps them masked (XXXX). In the
+            Activity Log."""
+            data = request.get_json(silent=True) or {}
+            ids = [str(i) for i in (data.get("ids") or []) if i][:20000]
+            with get_db() as db:
+                rows = (db.query(register.model).filter(register.model.id.in_(ids)).all()
+                        if ids else [])
+                out, counts = {}, []
+                for field, attr in secrets.items():
+                    found = {r.id: getattr(r, attr) for r in rows if getattr(r, attr)}
+                    out[reply_key[field]] = found
+                    counts.append(f"{secret_serials.SECRET_LABELS[field]}s "
+                                  f"({len(found)} of {len(ids)} have one)")
+                activity.note(target=register.plural,
+                              summary=f"Downloaded the {register.plural} report with " + " and ".join(counts))
+                return jsonify(out)
+
         @bp.route("/<asset_id>/serial", methods=["POST"])
         @token_required
         def reveal_serial(current_user, asset_id):
-            """The eye button: one software's real Serial Number, for a profile
-            allowed under Admin controls. Each reveal is in the Activity Log."""
+            """The eye button: one record's real hidden key (a software's Serial
+            Number; an asset's Windows activation key -- {"field": ...}), for a
+            profile allowed under Admin controls. Each reveal is in the Activity Log."""
+            data = request.get_json(silent=True) or {}
+            field = data.get("field") or next(iter(secrets))
+            if field not in secrets:
+                return jsonify({"detail": f"field must be one of: {', '.join(secrets)}"}), 422
+            what = secret_serials.SECRET_LABELS[field]
             with get_db() as db:
                 item = crud.get_asset(db, asset_id, register)
                 if item is None or hidden_from(current_user, item):
                     return jsonify({"detail": f"{Noun} not found"}), 404
                 if not secret_serials.can_reveal(db, current_user.role):
-                    return jsonify({"detail": "Your profile is not allowed to see software serial "
-                                              "numbers. A superadmin can allow it under Admin controls."}), 403
+                    return jsonify({"detail": f"Your profile is not allowed to see {register.noun} {what}s. "
+                                              "A superadmin can allow it under Admin controls."}), 403
                 activity.note(target=item.asset_id,
-                              summary=f"Revealed the serial number of {item.asset_id}"
+                              summary=f"Revealed the {what} of {item.asset_id}"
                                       + (f" ({item.asset_tag})" if item.asset_tag else ""))
-                return jsonify({"id": item.id, "assetId": item.asset_id, "srl": item.srl or ""})
+                value = getattr(item, secrets[field]) or ""
+                body = {"id": item.id, "assetId": item.asset_id, "field": field, "value": value}
+                if field == secret_serials.SERIAL_FIELD:
+                    body["srl"] = value
+                return jsonify(body)
 
     return bp
 

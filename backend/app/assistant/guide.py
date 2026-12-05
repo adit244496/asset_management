@@ -143,10 +143,51 @@ GUIDE = [
             "Fill in the form -- fields marked * are required. The Asset ID is assigned "
             "automatically when you save.",
             "Choosing the Assigned User fills in their email and location for you.",
+            "An asset can carry its Windows Activation Key, typed as you have it (any text). It "
+            "is kept hidden (XXXX): profiles allowed under Admin controls reveal it with the eye button, "
+            "and only a superadmin's Report download shows it.",
             "The new record then waits in Verification. It appears in Report, Inventory and "
             "the Dashboard only once someone has verified it.",
             "This is so even with a SAP ID or serial number filled in -- every new asset and "
             "peripheral is verified before it joins the register.",
+        ],
+    },
+    {
+        "id": "untag-peripheral",
+        "title": "Untag a peripheral, or send an asset with peripherals to stock",
+        "roles": EDITORS,
+        "route": "/report",
+        "keywords": "untag unlink remove peripheral asset stock linked mouse keyboard status comments scrap",
+        "steps": [
+            "Open the asset in Report and click Edit. Under Linked Peripherals, click the x on "
+            "the peripheral to untag.",
+            "A window asks what happens to it: choose its status (In Stock, Under Repair ...) "
+            "and say why it was untagged -- its comment then reads \"<its comment>, Untagged "
+            "Because: <why>\". Untagging it again fills in the earlier reason to edit (there is "
+            "one reason at a time). Then Untag. It is applied when you save the asset, and "
+            "recorded in the peripheral's history.",
+            "Admins and superadmins can also choose SCRAP there: the peripheral is scrapped on "
+            "save, as the Scrap button would (sent to the IT head first when approval is on; "
+            "it waits In Stock until they decide). Sold is never offered for a peripheral.",
+            "An asset can go to In Stock only once its peripherals are untagged: untag them "
+            "first (you can do both in the same Edit), then set its status to In Stock and save.",
+        ],
+    },
+    {
+        "id": "renew-software",
+        "title": "Renew an expired software",
+        "roles": WRITERS,
+        "route": "/data-entry",
+        "keywords": "renew renewal expired software licence license subscription overwrite same serial",
+        "steps": [
+            "Open Data Entry, choose Softwares, and fill in the renewed licence with the same "
+            "Software Name and Serial Number as the expired one, and its new dates.",
+            "The form finds the expired software(s) with that name and serial and asks: renew one "
+            "of them, or add this as a new software. Choose, then save.",
+            "The entry waits in Verification, marked 'Renews expired SOF_...'. Once it is verified, "
+            "the expired software is overwritten with the fields filled in (blank ones keep their "
+            "old value), keeps its Software ID and history, and is no longer expired; the entry goes.",
+            "Bulk Upload does not renew -- it always adds new softwares.",
         ],
     },
     {
@@ -178,6 +219,41 @@ GUIDE = [
             "days before, the IT head is emailed every day, with Also inform copied, until "
             "the Renewal Date is updated.",
             "The same section lists every licence within 30 days of renewal.",
+        ],
+    },
+    {
+        "id": "stop-expiry-reminder",
+        "title": "Stop the daily reminder for an expired software",
+        "roles": (SA, VR),
+        "route": "/report",
+        "keywords": "stop mute silence pause daily reminder email expired software licence not renewing resume",
+        "steps": [
+            "Open the expired software from Report (its info page).",
+            "Click Stop daily reminder: it is left out of the daily renewal reminder email. The "
+            "page then says the reminder is stopped.",
+            "Click Resume daily reminder to put it back. Renewing it (a new Renewal Date) also "
+            "starts its reminders again.",
+            "Only a superadmin or a verifier can do this; it is recorded in the software's "
+            "History and the Activity Log.",
+        ],
+    },
+    {
+        "id": "restock-alerts",
+        "title": "Get emailed when peripheral stock runs low",
+        "roles": (SA,),
+        "route": "/masters",
+        "keywords": "restock threshold stock low reorder peripheral in stock alert email minimum count",
+        "steps": [
+            "Open Master Data, choose Type, then Peripherals, and type a number in Restock "
+            "threshold for each type to watch (e.g. Mouse 5). Blank means it is not watched. "
+            "Admins and superadmins can set it.",
+            "A type is low when its peripherals In Stock -- verified, every location together -- "
+            "are at or below that number.",
+            "On the Notifications tab, tick Send stock alerts under Peripheral stock is running "
+            "low, add the email addresses to send to and the time of the daily report, and save.",
+            "Those addresses are emailed within a minute when a type becomes low (once per "
+            "drop -- again only after it is restocked above the threshold and drops again), and "
+            "every day at the set time while any type is low. Send now emails the report at once.",
         ],
     },
     {
@@ -253,20 +329,6 @@ GUIDE = [
         ],
     },
     {
-        "id": "bulk-edit",
-        "title": "Change the same field on many records",
-        "roles": WRITERS,
-        "route": "/report",
-        "keywords": "bulk edit many several floor move department software licence renewal",
-        "steps": [
-            "In Report, tick the records, then choose Edit selected.",
-            "Fill in only the fields you want to change; blank boxes are left alone.",
-            "Serial numbers and SAP IDs cannot be bulk-set -- each identifies one record.",
-            "For softwares, only Status, Comments and the renewal date (the Warranty / AMC "
-            "End box) apply; the other boxes are ignored for a licence.",
-        ],
-    },
-    {
         "id": "transfer",
         "title": "Transfer a device to another place or person",
         "roles": WRITERS,
@@ -288,11 +350,11 @@ GUIDE = [
         "keywords": "clone copy duplicate similar software licence",
         "steps": [
             "In Report, click the copy icon on the record to clone.",
-            "Serial number, SAP ID, name, description, user, email, warranty, insurance and "
-            "assigned date start blank; status, location, floor, department and company are "
-            "carried over and can be changed.",
-            "Cloning a software leaves Software Name, Serial Number and Renewal Date blank, and "
-            "carries over Version, Status, Quantity, PO Number, Price per License, Vendor Name and Comment.",
+            "Every field is filled in from the original -- assets, peripherals and software -- "
+            "and every field can be changed before saving.",
+            "Change what is different: an asset's or peripheral's serial number and SAP ID must "
+            "be its own (the same ones are refused as duplicates). An asset's linked peripherals "
+            "are not copied -- link its own.",
         ],
     },
     {
@@ -337,6 +399,9 @@ GUIDE = [
             "have no type.",
             "A type cannot be edited or renamed once added. To change one, delete it and add it "
             "again; a type still used by records cannot be deleted, so retire it and add the new one.",
+            "A type's abbreviation (LAP in LAP_00001) is chosen and changed by a superadmin only: "
+            "the pencil on the type's row. New IDs use the new abbreviation; IDs already given keep "
+            "theirs. Anyone else's new type gets one made up from its name.",
             "Only a superadmin can delete a value, one at a time, and a value still in use cannot "
             "be deleted -- deactivate it instead.",
         ],
@@ -352,7 +417,8 @@ GUIDE = [
             "Download all saves one Excel workbook with a sheet per list -- Types, Statuses, "
             "Departments, Companies, Locations, Floors, Asset Makes, Peripheral Makes -- giving "
             "each value's description, "
-            "Active (Yes/No), Order, Shared on types, and how many records use it -- plus a "
+            "Active (Yes/No), Order, and how many records use it; for types also Shared, Used for, "
+            "Abbreviation and Restock threshold -- plus a "
             "Users sheet: Full Name, Email ID, Location, Date of Joining, and (to read only) "
             "Username, Profile and Active. No passwords are in the file.",
             "Uploading the Users sheet works like Bulk upload on the Users tab: people are "
@@ -361,7 +427,43 @@ GUIDE = [
             "Upload workbook fills the lists from that file: a value not in a list is added, a "
             "value already there is updated to what the sheet says (its spelling is kept), and "
             "nothing is deleted. It shows what each sheet holds before anything is saved.",
+            "Types: Active, Shared and the restock threshold (peripheral types) are taken from the "
+            "sheet; the Abbreviation column only when a superadmin uploads it.",
             "The same workbook is in every email of the scheduled data export.",
+        ],
+    },
+    {
+        "id": "delete-master-data",
+        "title": "Delete all master data, and put it back",
+        "roles": (SA,),
+        "route": "/masters",
+        "keywords": "delete master data all lists users wipe reset restore backup sealed accounts passwords",
+        "steps": [
+            "Open Master Data and click Delete master data (superadmin only). Enter your password "
+            "and tick that you understand.",
+            "First a backup workbook is downloaded to your computer: every list, every user, and an "
+            "Accounts sheet with every account sealed -- profile, password and active/inactive. Then "
+            "every list value and every user except you is deleted. Records in the registers are not "
+            "touched.",
+            "To put it all back, click Upload workbook and choose that backup. As superadmin, every "
+            "list comes back as it was (Type abbreviations and restock thresholds too) and every "
+            "account as it was, passwords included; your own account is left as it is.",
+            "The Accounts sheet is sealed with the server's secret key: if anything in it is changed, "
+            "the accounts are not restored. Keep the file private.",
+        ],
+    },
+    {
+        "id": "upload-activity",
+        "title": "Bring back a cleared Activity Log",
+        "roles": (SA,),
+        "route": "/activity",
+        "keywords": "upload activity log restore cleared deleted export email csv zip",
+        "steps": [
+            "Open the Activity Log and click Upload activity.",
+            "Choose the activity-log .csv from the data-export email (the one sent before the log "
+            "was cleared), or the whole .zip.",
+            "The actions in it are added back, and the record changes in its span are shown again. "
+            "Anything already in the log is not added twice, so uploading the same file again is safe.",
         ],
     },
     {
@@ -391,6 +493,9 @@ GUIDE = [
             "Open Master Data and choose the Users tab.",
             "Create accounts, change profiles, reset passwords or deactivate accounts.",
             "Only a superadmin can grant the superadmin profile or change a superadmin's account.",
+            "Only a superadmin can delete a user, with the bin button: it asks for their own "
+            "password, then removes the record for good (deactivating only stops sign-in). "
+            "The deletion is in the Activity Log; assets and their history keep the person's name.",
         ],
     },
     {

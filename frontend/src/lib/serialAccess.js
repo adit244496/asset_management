@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import api from '../api';
 import { LIVE_EVENT, TOPIC } from './live';
 
-// Software Serial Numbers (licence keys) come from the server masked as
+// Hidden keys -- software Serial Numbers (licence keys) and assets' Windows
+// activation keys -- come from the server masked as
 // XXXX. Profiles a superadmin allows under Admin controls get an eye button
 // that fetches one key at a time; each reveal is in the Activity Log.
 
@@ -48,7 +49,43 @@ export function useSerialAccess() {
   return canReveal;
 }
 
-export async function revealSerial(id) {
-  const res = await api.post(`/softwares/${encodeURIComponent(id)}/serial`);
-  return res.data?.srl || '';
+// The hidden keys, and the register each belongs to: a software's Serial
+// Number (licence key) and an asset's Windows activation key.
+export const SECRET_REGISTER = { srl: 'software', windowsKey: 'asset' };
+const SECRET_PATH = { srl: 'softwares', windowsKey: 'assets' };
+
+// One record's real hidden key (the same eye button rule; each reveal is in
+// the Activity Log): a software's Serial Number, or an asset's Windows key.
+export async function revealSerial(id, field = 'srl') {
+  const res = await api.post(`/${SECRET_PATH[field] || 'softwares'}/${encodeURIComponent(id)}/serial`,
+    field === 'srl' ? undefined : { field });
+  return res.data?.value ?? res.data?.srl ?? '';
+}
+
+// Cloning copies a hidden key too (a software's licence key, an asset's
+// Windows activation key) -- but the list only holds the mask, so it is
+// fetched as the eye button does (one reveal, in the Activity Log) when this
+// profile may see keys; otherwise it stays blank. Returns the value to use,
+// or null when the record has no such hidden key.
+export async function cloneSerial(record, registerKey = record?.register, field = 'srl') {
+  if (SECRET_REGISTER[field] !== registerKey || !record?.id) return null;
+  if (!record[`${field}Masked`] && !isSerialMask(record[field])) return null;
+  const may = cached ?? await load();
+  if (!may) return '';
+  try {
+    return await revealSerial(record.id, field);
+  } catch {
+    return '';
+  }
+}
+
+// The hidden keys of a record for its clone: { srl? } for a software,
+// { windowsKey? } for an asset.
+export async function cloneSecrets(record, registerKey = record?.register) {
+  const out = {};
+  for (const field of ['srl', 'windowsKey']) {
+    const value = await cloneSerial(record, registerKey, field);  // eslint-disable-line no-await-in-loop
+    if (value !== null) out[field] = value;
+  }
+  return out;
 }

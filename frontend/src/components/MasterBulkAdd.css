@@ -126,6 +126,11 @@
   color: var(--text-muted);
 }
 
+/* Taken, but one setting (abbreviation / restock threshold) not applied. */
+.bulk-add-table tr.row-partial td {
+  color: var(--warning, var(--text-secondary));
+}
+
 .bulk-add-desc {
   max-width: 220px;
   word-break: break-word;

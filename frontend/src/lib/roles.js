@@ -35,6 +35,11 @@ export const canDiscard = (role) => isAdmin(role);
 
 export const canEdit = (role) => canWrite(role) || role === VERIFIER;
 
+// An expired software is locked; only these profiles may still edit it
+// (the server checks too: roles.EXPIRED_EDIT_ROLES).
+export const EXPIRED_EDIT_ROLES = [SUPERADMIN, VERIFIER];
+export const canEditExpired = (role) => EXPIRED_EDIT_ROLES.includes(role);
+
 export function roleChangeError(current, requested) {
   if (!requested || requested === current) return null;
   if (current === ASSIGNEE) {

@@ -20,6 +20,10 @@ EDIT_ROLES: frozenset[str] = WRITE_ROLES | {VERIFIER}
 # themselves. Everyone else needs another verifier to check their entries.
 SELF_VERIFY_ROLES: frozenset[str] = frozenset({SUPERADMIN})
 
+# An expired software (Renewal Date passed) is locked; only these profiles
+# may still edit it.
+EXPIRED_EDIT_ROLES: frozenset[str] = frozenset({SUPERADMIN, VERIFIER})
+
 BULK_CREATED_ROLE = ASSIGNEE
 
 ROLE_LABELS = {
@@ -57,6 +61,10 @@ def can_edit(role: str) -> bool:
 
 def can_self_verify(role: str) -> bool:
     return role in SELF_VERIFY_ROLES
+
+
+def can_edit_expired(role: str) -> bool:
+    return role in EXPIRED_EDIT_ROLES
 
 
 def role_change_error(current: str, requested: str) -> str | None:

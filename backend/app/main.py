@@ -98,6 +98,11 @@ _NOTIFY_COLUMN_PATCHES = [
     ("activity_cleared_at", "VARCHAR(40)", None),
     ("software_head_email", "VARCHAR(255)", None),
     ("software_cc_emails", "VARCHAR(1000)", None),
+    ("stock_enabled", "BOOLEAN NOT NULL DEFAULT FALSE", None),
+    ("stock_recipients", "VARCHAR(1000)", None),
+    ("stock_time", "VARCHAR(5) NOT NULL DEFAULT '09:00'", None),
+    ("last_stock_on", "VARCHAR(10)", None),
+    ("stock_link", "VARCHAR(500)", None),
 ]
 
 
@@ -243,13 +248,57 @@ def drop_sub_location() -> None:
 
 
 _REGISTER_EXTRA_PATCHES: dict[str, list] = {
-    "softwares": [("start_date", "VARCHAR(20)", None)],
+    "softwares": [("start_date", "VARCHAR(20)", None), ("renews_id", "VARCHAR(36)", None),
+                  ("reminder_muted_for", "VARCHAR(20)", None)],
+    "assets": [("windows_key", "VARCHAR(255)", None)],
 }
+
+
+def widen_windows_key() -> None:
+    """assets.windows_key was VARCHAR(29) (a fixed key format); it is now free
+    text, so an existing column is widened to VARCHAR(255). Keys are kept.
+    (SQLite does not enforce the length, so only PostgreSQL needs it.)"""
+    if engine.dialect.name != "postgresql":
+        return
+    inspector = inspect(engine)
+    if "assets" not in inspector.get_table_names():
+        return
+    col = next((c for c in inspector.get_columns("assets") if c["name"] == "windows_key"), None)
+    length = getattr(col["type"], "length", None) if col else None
+    if length is None or length >= 255:
+        return
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE assets ALTER COLUMN windows_key TYPE VARCHAR(255)"))
+    logger.warning("Widened assets.windows_key from VARCHAR(%d) to VARCHAR(255) (now free text).", length)
+
+
+def drop_software_windows_key() -> None:
+    """The Windows activation key moved from softwares to assets: an empty
+    softwares.windows_key (added by an earlier version) is dropped. One that
+    holds keys is kept -- nothing is lost -- and reported."""
+    inspector = inspect(engine)
+    if "softwares" not in inspector.get_table_names():
+        return
+    if "windows_key" not in {c["name"] for c in inspector.get_columns("softwares")}:
+        return
+    with engine.begin() as conn:
+        held = conn.execute(text(
+            "SELECT COUNT(*) FROM softwares WHERE windows_key IS NOT NULL AND TRIM(windows_key) <> ''"
+        )).scalar_one()
+        if held:
+            logger.warning(
+                "softwares.windows_key holds %d key(s) from before the Windows activation key "
+                "moved to assets -- kept in the database; move them to the right assets by hand.", held)
+            return
+        conn.execute(text("ALTER TABLE softwares DROP COLUMN windows_key"))
+    logger.warning("Dropped the empty softwares.windows_key (the field is now on assets).")
 
 _ASSET_TYPE_COLUMN_PATCHES = [
     ("is_shared", "BOOLEAN NOT NULL DEFAULT FALSE", None),
     ("code", "VARCHAR(10)", None),
     ("used_for", "VARCHAR(12)", None),
+    ("restock_threshold", "INTEGER", None),
+    ("stock_low_since", "VARCHAR(40)", None),
 ]
 
 
@@ -434,6 +483,8 @@ def create_app() -> Flask:
     ensure_asset_columns()
 
     drop_sub_location()
+    drop_software_windows_key()
+    widen_windows_key()
 
     migrate_user_roles()
 

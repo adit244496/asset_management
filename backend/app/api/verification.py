@@ -35,6 +35,11 @@ def _serialize(db, items_by_register, user) -> list[dict]:
         for item, body in zip(items, dicts):
             body["enteredByYou"] = crud.entered_by(item, username)
             body["canVerify"] = _can_verify(item, user)
+            if reg is registers.SOFTWARES and getattr(item, "renews_id", None):
+                # Which expired software it renews -- None if it no longer can.
+                target = crud.renewal_target(db, item)
+                body["renews"] = crud.renewal_dict(target) if target is not None else None
+                body["renewsLost"] = target is None
         out.extend(dicts)
     out.sort(key=lambda d: d.get("createdAt") or "")
     return out
@@ -119,15 +124,38 @@ def verify(current_user):
                        f"You entered all {len(own)} of these, so another verifier has to check them.")
             activity.note(target=own[0].asset_id, summary=f"Refused: verify own entry ({problem[:160]})")
             return jsonify({"detail": problem, "code": "own_entry"}), 403
+        # A software entry made to renew an expired one: verified, it
+        # overwrites that software (which keeps its Software ID) and goes. If
+        # the expired one can no longer be renewed (renewed already, deleted,
+        # or the entry's name/serial changed), it joins as a new software.
+        renewed, fell_back = [], []
+        for item in list(waiting):
+            if registers.of(item) is not registers.SOFTWARES or not item.renews_id:
+                continue
+            target = crud.renewal_target(db, item)
+            if target is None:
+                fell_back.append(item.asset_id)
+                item.renews_id = None
+                continue
+            waiting.remove(item)
+            entry_id = item.asset_id
+            crud.apply_renewal(db, item, target, current_user.username)
+            renewed.append({"entry": entry_id, "renewed": target.asset_id})
+            activity.note(target=target.asset_id,
+                          summary=f"Renewed expired {target.asset_id} with {entry_id} "
+                                  f"(verified; {entry_id} merged into it)")
         done = crud.verify_items(db, waiting, current_user.username)
         joiners.check(db, [(i, None) for i in waiting], current_user.username, skip_uploads=True)
         notices.registered(db, waiting, current_user.username, "verified")
         labels = ", ".join(i.asset_id for i in waiting[:5]) + (" …" if len(waiting) > 5 else "")
-        activity.note(target=labels or None,
-                      summary=f"Verified {done} {'entry' if done == 1 else 'entries'} into the register"
-                              + (f": {labels}" if labels else ""))
+        if done:
+            activity.note(target=labels or None,
+                          summary=f"Verified {done} {'entry' if done == 1 else 'entries'} into the register"
+                                  + (f": {labels}" if labels else ""))
         return jsonify({
-            "verified": done,
+            "verified": done + len(renewed),
+            "renewed": renewed,
+            "renewalsAddedAsNew": fell_back,
             "alreadyVerified": len(found) - len(unverified),
             "notFound": len(refs) - len(found),
             "ownSkipped": len(own),

@@ -16,6 +16,7 @@ import {
 } from '../lib/assistantReports';
 import { exportCSV, exportTableXLSX, exportXLSX } from '../lib/exporters';
 import { TOPIC, useLiveTick } from '../lib/live';
+import { haystackOf, wordMatch } from '../lib/textSearch';
 import { AttentionCard, ReportCard, TableCard } from './AssistantCards';
 import AssistantReportPrint from './AssistantReportPrint';
 import QrCodesModal from './QrCodesModal';
@@ -289,7 +290,7 @@ const AssistantPanel = ({ canMakeChanges }) => {
   const shownTopics = useMemo(() => {
     const q = guideSearch.trim().toLowerCase();
     if (!q) return topics || [];
-    return (topics || []).filter((t) => `${t.title} ${t.steps.join(' ')}`.toLowerCase().includes(q));
+    return (topics || []).filter((t) => wordMatch(haystackOf(t.title, ...t.steps), q));
   }, [topics, guideSearch]);
 
   const onKeyDown = (e) => {

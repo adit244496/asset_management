@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, Eye, EyeOff, ListPlus, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Download, Eye, EyeOff, ListPlus, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import api, { errorMessage } from '../api';
 import Banner from '../components/Banner';
+import DeleteMasterDataModal from '../components/DeleteMasterDataModal';
 import MasterBulkAdd from '../components/MasterBulkAdd';
 import MasterWorkbookUpload from '../components/MasterWorkbookUpload';
 import FieldFilterBar from '../components/FieldFilterBar';
@@ -25,6 +26,125 @@ const TYPE_VIEWS = [
   { key: 'peripheral', label: 'Peripherals', one: 'Peripheral', other: 'assets' },
 ];
 const inTypeView = (row, view) => !row.usedFor || row.usedFor === 'both' || row.usedFor === view;
+const THRESHOLD_MAX = 100000;
+
+/* A peripheral type's restock threshold: digits only, saved on Enter or on
+   leaving the box; blank = not watched. Beside it, how many are In Stock --
+   red once that is at or below the threshold. */
+const ThresholdCell = ({ row, busy, onSave }) => {
+  const saved = row.restockThreshold ?? null;
+  const [draft, setDraft] = useState(null);
+  const shown = draft ?? (saved === null ? '' : String(saved));
+  const inStock = row.inStock ?? 0;
+  const low = saved !== null && inStock <= saved;
+
+  const commit = () => {
+    if (draft === null) return;
+    const next = draft === '' ? null : Number(draft);
+    setDraft(null);
+    if (next !== saved) onSave(row, next);
+  };
+
+  return (
+    <div className="master-threshold">
+      <input
+        type="text"
+        inputMode="numeric"
+        className="master-threshold-input"
+        value={shown}
+        placeholder="—"
+        maxLength={String(THRESHOLD_MAX).length}
+        disabled={busy}
+        aria-label={`Restock threshold for ${row.name}`}
+        title="Alert when this many or fewer are In Stock. Blank = not watched."
+        onChange={(e) => {
+          const digits = e.target.value.replace(/\D/g, '');
+          setDraft(digits && Number(digits) > THRESHOLD_MAX ? String(THRESHOLD_MAX) : digits);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+          if (e.key === 'Escape') setDraft(null);
+          if (e.key.length === 1 && !/\d/.test(e.key) && !e.ctrlKey && !e.metaKey) e.preventDefault();
+        }}
+        onBlur={commit}
+      />
+      <span className={`master-stock${low ? ' is-low' : ''}`}
+        title={low ? 'At or below the threshold — the stock alert is emailed' : 'Peripherals of this type In Stock'}>
+        {inStock.toLocaleString('en-IN')} in stock{low ? ' · low' : ''}
+      </span>
+    </div>
+  );
+};
+
+/* Superadmin only: change a type's abbreviation. New IDs of the type use the
+   new one; IDs already given keep the old one. */
+const AbbreviationModal = ({ row, onClose, onSaved }) => {
+  const [code, setCode] = useState(row.code || '');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const valid = /^[A-Z][A-Z0-9]{2}$/.test(code);
+  const changed = code !== (row.code || '');
+
+  const save = async () => {
+    if (!valid) {
+      setError('Exactly 3 letters or digits, starting with a letter (e.g. LAP, HDD, DE1).');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await api.patch(`/masters/type/${encodeURIComponent(row.id)}`, { code });
+      onSaved(`Abbreviation of "${row.name}" changed ${row.code || '(none)'} → ${code}: new IDs are `
+        + `${code}_…; IDs already given stay as they are.`);
+    } catch (err) {
+      setError(errorMessage(err, 'Could not change the abbreviation.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal modal-narrow abbr-modal">
+        <div className="modal-head">
+          <h2>Abbreviation of {row.name}</h2>
+          <button type="button" className="modal-close" onClick={onClose} title="Close"><X size={18} /></button>
+        </div>
+        <div className="modal-body">
+          {error && <div className="banner banner-error">{error}</div>}
+          <div className="field">
+            <label htmlFor="abbrCode">Abbreviation *</label>
+            <input
+              id="abbrCode"
+              className="field-input serial-mono"
+              type="text"
+              autoFocus
+              maxLength={3}
+              value={code}
+              onChange={(e) => { setCode(e.target.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase()); setError(''); }}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (changed) save(); } }}
+            />
+            <div className="field-hint">
+              Exactly 3 letters or digits, starting with a letter; each type needs its own.
+            </div>
+          </div>
+          {changed && valid && (
+            <div className="banner banner-info">
+              New {row.name} records will be numbered <strong>{code}_…</strong>. IDs already
+              given{row.code ? <> ({row.code}_…)</> : null} stay as they are.
+            </div>
+          )}
+        </div>
+        <div className="modal-foot">
+          <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn-primary" onClick={save} disabled={saving || !changed}>
+            {saving ? 'Saving…' : 'Save abbreviation'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const MasterDataPage = ({ initialTab = null }) => {
   const { categories, loaded, reload: reloadMasters } = useMasters();
@@ -39,6 +159,8 @@ const MasterDataPage = ({ initialTab = null }) => {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [busyId, setBusyId] = useState(null);
+  const [recoding, setRecoding] = useState(null);  // the type whose abbreviation is being changed
+  const [deletingAll, setDeletingAll] = useState(false);
   const [filter, setFilter] = useState(EMPTY_FILTER);
   // Type is one list shown as two: Assets and Peripherals (its "used for").
   const [typeView, setTypeView] = useState(TYPE_VIEWS[0].key);
@@ -169,6 +291,25 @@ const MasterDataPage = ({ initialTab = null }) => {
     }
   };
 
+  const saveThreshold = async (row, value) => {
+    setBusyId(row.id);
+    try {
+      await api.patch(`/masters/type/${encodeURIComponent(row.id)}`, { restockThreshold: value });
+      setBanner({
+        text: value === null
+          ? `"${row.name}" is no longer watched for low stock.`
+          : `Restock threshold of "${row.name}" set to ${value}: the stock alert is emailed when `
+          + `${value} or fewer are In Stock.`,
+        kind: 'success',
+      });
+      await refreshAll();
+    } catch (err) {
+      setBanner({ text: errorMessage(err, 'Could not save the restock threshold.'), kind: 'error' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleDelete = async (row) => {
     const label = spec?.label || 'value';
     if (!window.confirm(`Delete the ${label} "${row.name}"? This can't be undone.`)) return;
@@ -188,7 +329,7 @@ const MasterDataPage = ({ initialTab = null }) => {
   const view = TYPE_VIEWS.find((v) => v.key === typeView) || TYPE_VIEWS[0];
   // "Shared" (linked to several assets at once) is a peripheral setting.
   const showShared = isTypes && view.key === 'peripheral';
-  const colCount = isTypes ? (showShared ? 5 : 4) : 3;
+  const colCount = isTypes ? (showShared ? 6 : 4) : 3;
   const listRows = useMemo(
     () => (isTypes ? rows.filter((r) => inTypeView(r, view.key)) : rows),
     [rows, isTypes, view.key],
@@ -248,6 +389,16 @@ const MasterDataPage = ({ initialTab = null }) => {
               >
                 <Upload size={14} /> Upload workbook
               </button>
+              {isSuperadmin && (
+                <button
+                  type="button"
+                  className="btn-danger master-create-btn"
+                  onClick={() => setDeletingAll(true)}
+                  title="Download a backup, then delete every list value and every user but you"
+                >
+                  <Trash2 size={14} /> Delete master data
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -333,6 +484,10 @@ const MasterDataPage = ({ initialTab = null }) => {
                   <p className="master-type-note">
                     A type cannot be edited once added. To change one, delete it and add it again — a
                     type still used by records cannot be deleted, so retire it and add the new one.
+                    {showShared && ' Shared and Restock threshold can be changed here at any time.'}
+                    {isSuperadmin
+                      ? ' As superadmin you can change a type’s abbreviation with the pencil (IDs already given keep theirs).'
+                      : ' Only a superadmin can change a type’s abbreviation.'}
                   </p>
                 )}
                 <FieldFilterBar
@@ -369,6 +524,11 @@ const MasterDataPage = ({ initialTab = null }) => {
                         )}
                         <th>Description</th>
                         {showShared && <th>Shared</th>}
+                        {showShared && (
+                          <th title="Alert when this many or fewer are In Stock (Notifications tab: Peripheral stock is running low)">
+                            Restock threshold
+                          </th>
+                        )}
                         <th>Actions</th>
                       </tr>
                     </thead>
@@ -424,7 +584,24 @@ const MasterDataPage = ({ initialTab = null }) => {
                               </label>
                             </td>
                           )}
+                          {showShared && (
+                            <td>
+                              <ThresholdCell row={row} busy={busyId === row.id} onSave={saveThreshold} />
+                            </td>
+                          )}
                           <td className="actions-cell">
+                            {isTypes && isSuperadmin && (
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                disabled={busyId === row.id}
+                                title="Change the abbreviation (superadmin)"
+                                aria-label={`Change the abbreviation of ${row.name}`}
+                                onClick={() => setRecoding(row)}
+                              >
+                                <Pencil size={13} />
+                              </button>
+                            )}
                             {!isTypes && (
                               <button
                                 type="button"
@@ -469,6 +646,29 @@ const MasterDataPage = ({ initialTab = null }) => {
               </>
             )}
           </>
+        )}
+
+        {deletingAll && (
+          <DeleteMasterDataModal
+            onClose={() => setDeletingAll(false)}
+            onDone={async (message) => {
+              setDeletingAll(false);
+              setBanner({ text: message, kind: 'success', sticky: true });
+              await refreshAll();
+            }}
+          />
+        )}
+
+        {recoding && (
+          <AbbreviationModal
+            row={recoding}
+            onClose={() => setRecoding(null)}
+            onSaved={async (message) => {
+              setRecoding(null);
+              setBanner({ text: message, kind: 'success' });
+              await refreshAll();
+            }}
+          />
         )}
 
         {modalOpen && spec && (

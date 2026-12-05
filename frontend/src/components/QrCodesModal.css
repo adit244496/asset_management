@@ -128,57 +128,77 @@
   display: none;
 }
 
+/* Sticker roll: each page 29 x 90.3 mm holds three labels, one under the
+   other (29 x 30.1 mm each). The page size is set only while labels print
+   (QrCodesModal.jsx, LABEL_PAGE), so the other printouts keep their own. */
 @media print {
-  body * {
-    visibility: hidden;
+  body.qr-printing>*:not(.qr-print-sheet) {
+    display: none !important;
   }
 
-  .qr-print-sheet,
-  .qr-print-sheet * {
+  html,
+  body.qr-printing {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  body.qr-printing .qr-print-sheet,
+  body.qr-printing .qr-print-sheet * {
     visibility: visible;
   }
 
-  .qr-print-sheet {
-    display: flex;
-    flex-wrap: wrap;
-    align-content: flex-start;
-    gap: 1mm;
-    position: absolute;
-    inset: 0;
+  body.qr-printing .qr-print-sheet {
+    display: block;
+    position: static;
+    margin: 0;
     padding: 0;
     background: #fff;
   }
 
-  .qr-print-sheet .qr-label {
-    width: 23mm;
-    height: 29.5mm;
-    padding: 1.5mm;
-    justify-content: flex-start;
-    border: 0.2mm dashed #999;
-    border-radius: 0;
-    box-sizing: border-box;
+  .qr-print-sheet .qr-print-page {
+    display: flex;
+    flex-direction: column;
+    width: 29mm;
+    height: 90.3mm;
+    overflow: hidden;
     break-inside: avoid;
     page-break-inside: avoid;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .qr-print-sheet .qr-print-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .qr-print-sheet .qr-label {
+    flex: 0 0 auto;
+    width: 29mm;
+    height: 30.1mm;
+    padding: 1.5mm 1.5mm 1mm;
+    justify-content: center;
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+    overflow: hidden;
   }
 
   .qr-print-sheet .qr-image {
-    width: 20mm;
-    height: 20mm;
+    width: 21mm;
+    height: 21mm;
   }
 
   .qr-print-sheet .qr-label-text {
-    margin-top: 1.2mm;
+    margin-top: 1mm;
   }
 
   .qr-print-sheet .qr-label-id {
-    font-size: 2.3mm;
+    font-size: 2.4mm;
   }
 
   .qr-print-sheet .qr-label-srl {
-    font-size: 2mm;
-  }
-
-  @page {
-    margin: 8mm;
+    font-size: 2.1mm;
   }
 }

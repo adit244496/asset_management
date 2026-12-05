@@ -83,8 +83,8 @@ const AssetDetail = ({ asset, omit = [] }) => {
                       ? <StatusBadge status={asset.status} record={asset} register={reg} />
                       : (isNotRecorded(asset[col.key])
                         ? <span className="asset-detail-empty">{NOT_RECORDED}</span>
-                        : (col.key === 'srl'
-                          ? <SecretSerial record={{ ...asset, register: reg }} className="" />
+                        : (col.key === 'srl' || col.key === 'windowsKey'
+                          ? <SecretSerial record={{ ...asset, register: reg }} className="" field={col.key} />
                           : showValue(asset, col.key)))}
                   </dd>
                 </div>

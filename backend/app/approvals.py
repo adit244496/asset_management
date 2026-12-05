@@ -106,6 +106,11 @@ def settings_dict(row: NotificationSettings) -> dict[str, Any]:
         "nextExportOn": _next_export(row),
         "exportClearActivity": bool(getattr(row, "export_clear_activity", False)),
         "activityClearedAt": getattr(row, "activity_cleared_at", None),
+        "stockEnabled": bool(getattr(row, "stock_enabled", False)),
+        "stockRecipients": getattr(row, "stock_recipients", None) or "",
+        "stockTime": getattr(row, "stock_time", None) or "09:00",
+        "lastStockOn": getattr(row, "last_stock_on", None),
+        "stockLink": getattr(row, "stock_link", None) or "",
         "updatedBy": row.updated_by,
         "updatedAt": _aware(row.updated_at).isoformat() if row.updated_at else None,
     }
@@ -205,6 +210,31 @@ def update_settings(db: Session, data: dict, username: str) -> tuple[Optional[No
             errors.append("Enter the mail server and the sender mailbox before turning on "
                           "the data export.")
 
+    stock_on = bool(data.get("stockEnabled", row.stock_enabled))
+    stock_to = text("stockRecipients", row.stock_recipients, 4000)
+    stock_time = str(data.get("stockTime", row.stock_time) or "09:00").strip()
+    try:
+        datetime.strptime(stock_time, "%H:%M")
+    except ValueError:
+        errors.append("The peripheral stock report time must be HH:MM, e.g. 09:00.")
+    for addr in mailer.split_addresses(stock_to):
+        if not crud.EMAIL_RE.match(addr):
+            errors.append(f"{addr!r} in the peripheral stock alert's recipients is not a valid email address.")
+    if len(", ".join(mailer.split_addresses(stock_to))) > 1000:
+        errors.append("The peripheral stock alert has too many recipients (1000 characters at most) -- "
+                      "use a distribution list for a long one.")
+    stock_link = text("stockLink", row.stock_link, 500)
+    if stock_link and not stock_link.lower().startswith(("http://", "https://")):
+        errors.append("The link in the stock mail must start with http:// or https://.")
+    if stock_link and any(ch.isspace() for ch in stock_link):
+        errors.append("The link in the stock mail cannot contain spaces.")
+    if stock_on:
+        if not mailer.split_addresses(stock_to):
+            errors.append("Add at least one address to send the peripheral stock alert to.")
+        if not host or not (sender or username_):
+            errors.append("Enter the mail server and the sender mailbox before turning on "
+                          "the peripheral stock alert.")
+
     joiner_on = bool(data.get("joinerEnabled", row.joiner_enabled))
     transfer_on = bool(data.get("transferEnabled", row.transfer_enabled))
     registration_on = bool(data.get("registrationEnabled", row.registration_enabled))
@@ -279,6 +309,9 @@ def update_settings(db: Session, data: dict, username: str) -> tuple[Optional[No
     row.export_recipients = ", ".join(mailer.split_addresses(export_to)) or None
     row.export_interval_days, row.export_time = export_days, export_time
     row.export_clear_activity = bool(data.get("exportClearActivity", row.export_clear_activity))
+    row.stock_enabled, row.stock_time = stock_on, stock_time
+    row.stock_recipients = ", ".join(mailer.split_addresses(stock_to)) or None
+    row.stock_link = stock_link
     if data.get("clearPassword"):
         row.smtp_password_enc = None
     elif str(data.get("smtpPassword") or ""):
@@ -844,8 +877,12 @@ def start_scheduler(interval_seconds: int = 60) -> None:
     _scheduler_started = True
 
     def loop():
-        from app import data_export, notices, renewals
+        from app import data_export, notices, renewals, stock_alerts
         while True:
+            try:
+                stock_alerts.run_if_due()
+            except Exception:  # noqa: BLE001
+                logger.exception("Peripheral stock alert check failed")
             try:
                 run_summary_if_due()
             except Exception:  # noqa: BLE001 -- keep checking tomorrow whatever happened today

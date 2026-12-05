@@ -414,6 +414,25 @@ a {
   color: var(--text-secondary);
 }
 
+/* Untag window: the peripheral's existing comments, read only. */
+.untag-existing {
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  font-size: 12.5px;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.untag-existing-none {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 .field-input {
   width: 100%;
   padding: 5px 9px;

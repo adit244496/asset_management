@@ -82,6 +82,7 @@ export function AuthProvider({ children }) {
     canVerify: roles.canVerify(user?.role),
     canDiscard: roles.canDiscard(user?.role),
     canEdit: roles.canEdit(user?.role),
+    canEditExpired: roles.canEditExpired(user?.role),
     mustChangePassword: Boolean(user?.mustChangePassword),
     setSession,
     login,

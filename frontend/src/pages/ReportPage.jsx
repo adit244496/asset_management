@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  Building2, Calendar, ChevronDown, Copy, Cpu, Download, FileSpreadsheet,
-  HardDrive, Hash, History, IndianRupee, Keyboard, Laptop, Layers,
+  Building2, Calendar, ChevronDown, Copy, Cpu, Download, Eye, EyeOff, FileSpreadsheet,
+  HardDrive, Hash, History, IndianRupee, Keyboard, KeyRound, Laptop, Layers,
   Monitor, Mouse, Package, Paperclip, Pencil, Printer,
   QrCode, Repeat2, RotateCcw, ScanLine, Search, Server, Smartphone, Tablet,
   Tag, Trash2, TrendingDown, Upload, User, SlidersHorizontal, X
@@ -10,7 +10,6 @@ import {
 import api, { errorMessage } from '../api';
 import AssetModal from '../components/AssetModal';
 import Banner from '../components/Banner';
-import BulkEditModal from '../components/BulkEditModal';
 import DateInput from '../components/DateInput';
 import MultiHistoryModal from '../components/MultiHistoryModal';
 import MultiSelectFilter from '../components/MultiSelectFilter';
@@ -35,7 +34,8 @@ import {
 } from '../lib/reportSort';
 import { useLongPress } from '../lib/longPress';
 import { EXPIRED_EDIT_NOTE, editLockedAsExpired } from '../lib/warranty';
-import { shownUsage } from '../lib/softwareUsage';
+import { isExpiredSoftware, shownUsage } from '../lib/softwareUsage';
+import { cloneSecrets } from '../lib/serialAccess';
 import { ASSET, PERIPHERAL, SOFTWARE } from '../lib/registers';
 import {
   byKey, cloneAsset, COLUMNS, columnsFor, isNumericColumn, reportColumnsFor,
@@ -55,6 +55,10 @@ function daysUntil(iso) {
   return Math.round((Date.UTC(y, m - 1, d) - start) / 86400000);
 }
 const RENEWAL_SOON_DAYS = 30;
+// Searching one of these fields for "expired" finds the expired software.
+const EXPIRED_SEARCH_FIELDS = ['warrantyEnd', 'status'];
+// Cells holding a comma-separated list: the search bar matches each entry's start.
+const LIST_COLUMNS = ['linkedAssetText', 'linkedUserText', 'linkedPeripheralsText'];
 
 function parseDateString(str) {
   if (!str) return null;
@@ -126,6 +130,7 @@ function getColumnHeaderIcon(key) {
   if (key === 'user') return User;
   if (key === 'type') return Layers;
   if (key === 'srl' || key === 'assetId' || key === 'sapId') return Hash;
+  if (key === 'windowsKey') return KeyRound;
   if (key === 'poNo' || key === 'version') return Tag;
   if (key === 'dop' || key === 'warrantyEnd' || key === 'insuranceEnd' || key === 'assignedDate') return Calendar;
   if (key === 'status' || key === 'availability') return TrendingDown;
@@ -189,7 +194,7 @@ const ReportPage = () => {
     assets, loading, deleteAssets, filterOptionsFor, optionsFor, register, meta,
   } = useAssets();
   const { isMastered } = useMasters();
-  const { isAdmin, isSuperadmin, canWrite, canEdit } = useAuth();
+  const { isAdmin, isSuperadmin, canWrite, canEdit, canEditExpired } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -228,7 +233,6 @@ const ReportPage = () => {
   const [selected, setSelected] = useState(() => new Set());
   const { bind: longPress, pressing, flash } = useLongPress();
   const [scanning, setScanning] = useState(null);
-  const [bulkEditing, setBulkEditing] = useState(null);
   const [qrIds, setQrIds] = useState(null);
   const [historyRecords, setHistoryRecords] = useState(null);
   const [purging, setPurging] = useState(null);
@@ -243,6 +247,8 @@ const ReportPage = () => {
   };
 
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+  // Software: the "Expired" eye button hides (or shows again) expired software.
+  const [hideExpired, setHideExpired] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [searchField, setSearchField] = useState(() => (fromAgeBand ? 'dop' : ''));
   const [fieldMenuOpen, setFieldMenuOpen] = useState(false);
@@ -346,9 +352,33 @@ const ReportPage = () => {
     const searched = searchField ? searchColumns.filter((col) => col.key === searchField) : searchColumns;
     const dateRangeQuery = parseDateRangeString(q);
     const dateColumns = searchColumns.filter((col) => col.filterType === 'date');
+    // The Report's search bar matches from the START of each field: "ravi"
+    // finds "Ravi Kumar", "kumar" does not; "dell lat" finds "DELL LATITUDE".
+    // Capitals and extra spaces are ignored. A date also matches as shown
+    // (dd-mm-yyyy). Other search boxes match whole words (lib/textSearch).
+    // What the table shows in a cell: an expired software's Usage is "—", not
+    // the In Use / In Stock it still holds (lib/softwareUsage) -- so neither
+    // searching nor filtering on Usage finds it.
+    const shownValue = (r, key) => (isSoftware && key === 'status' ? shownUsage(r, register) : r[key]);
+    const typed = q.replace(/\s+/g, ' ');
+    const startsWithTyped = (col, value) => {
+      const raw = (value ?? '').toString().toLowerCase().replace(/\s+/g, ' ').trim();
+      if (!raw) return false;
+      if (raw.startsWith(typed)) return true;
+      // A list cell (a shared printer's "Ravi Kumar, Priya Sen") matches the
+      // start of any of its entries.
+      if (LIST_COLUMNS.includes(col.key) && raw.split(',').some((part) => part.trim().startsWith(typed))) return true;
+      return col.filterType === 'date' && isStoredDate(raw) && formatDate(raw).toLowerCase().startsWith(typed);
+    };
+    // Software: "expired" (or "exp", "expi" ...) finds the expired ones -- the
+    // Report shows them as Expired, though the record holds only the date.
+    // Searching all fields, or Renewal Date / Usage, where Expired is shown.
+    const searchesExpired = isSoftware && Boolean(typed) && 'expired'.startsWith(typed)
+      && (!searchField || EXPIRED_SEARCH_FIELDS.includes(searchField));
 
     return assets.filter((r) => {
       if (idFilter && !idFilter.has(r.id)) return false;
+      if (isSoftware && hideExpired && isExpiredSoftware(r, register)) return false;
       if (q) {
         if (dateRangeQuery) {
           const targetDateCols = searchField
@@ -364,13 +394,14 @@ const ReportPage = () => {
           });
           if (!hit) return false;
         } else {
-          const hit = searched.some((col) => (r[col.key] ?? '').toString().toLowerCase().includes(q));
+          const hit = searched.some((col) => startsWithTyped(col, shownValue(r, col.key)))
+            || (searchesExpired && isExpiredSoftware(r, register));
           if (!hit) return false;
         }
       }
       return searchColumns.every((col) => {
         const f = filters[col.key];
-        const rawV = (r[col.key] ?? '').toString().trim();
+        const rawV = (shownValue(r, col.key) ?? '').toString().trim();
         const v = col.filterType === 'date' && rawV && !/^\d{4}-\d{2}-\d{2}$/.test(rawV)
           ? (parseDateString(rawV) || rawV)
           : rawV;
@@ -396,7 +427,12 @@ const ReportPage = () => {
         return true;
       });
     });
-  }, [assets, filters, search, searchField, idFilter, searchColumns]);
+  }, [assets, filters, search, searchField, idFilter, searchColumns, isSoftware, hideExpired, register]);
+
+  const expiredCount = useMemo(
+    () => (isSoftware ? assets.filter((r) => isExpiredSoftware(r, register)).length : 0),
+    [assets, isSoftware, register],
+  );
 
   const sorted = useMemo(() => sortRows(filtered, sort), [filtered, sort]);
 
@@ -433,10 +469,26 @@ const ReportPage = () => {
   const clearSelection = () => setSelected(new Set());
   // The rows as shown, for the export: an expired software has no Usage.
   const shownRows = () => (isSoftware ? sorted.map((r) => ({ ...r, status: shownUsage(r, register) })) : sorted);
-  // Expired software cannot be edited, so Edit selected waits until they are unticked.
-  const expiredSelected = isSoftware
-    ? assets.filter((r) => selected.has(r.id) && editLockedAsExpired(r, register)).length : 0;
-
+  // The download: a hidden key -- a software's Serial Number, an asset's
+  // Windows activation key -- is masked (XXXX) except in a superadmin's
+  // download, which fetches the real ones (in the Activity Log).
+  const rowsToDownload = async () => {
+    const rows = shownRows();
+    if (register === PERIPHERAL || !isSuperadmin) return rows;
+    try {
+      const res = await api.post(`/${isSoftware ? 'softwares' : 'assets'}/serials`, { ids: rows.map((r) => r.id) });
+      const serials = res.data?.serials || {};
+      const winKeys = res.data?.windowsKeys || {};
+      return rows.map((r) => ({
+        ...r,
+        ...(serials[r.id] ? { srl: serials[r.id] } : {}),
+        ...(winKeys[r.id] ? { windowsKey: winKeys[r.id] } : {}),
+      }));
+    } catch (err) {
+      setBanner({ text: errorMessage(err, 'Could not fetch the hidden keys — downloaded with them masked.'), kind: 'error' });
+      return rows;
+    }
+  };
   const startScan = () => {
     const queue = sorted.filter((r) => selected.has(r.id));
     if (queue.length) setScanning(queue);
@@ -454,9 +506,11 @@ const ReportPage = () => {
     }
   };
 
-  const handleClone = (row) => {
+  const handleClone = async (row) => {
+    // A software's real licence key and Windows activation key, if allowed.
+    const cloneValues = { ...cloneAsset(row, register), ...(await cloneSecrets(row, register)) };
     navigate('/data-entry', {
-      state: { cloneValues: cloneAsset(row, register), cloneRegister: register, cloneFrom: row.assetId },
+      state: { cloneValues, cloneRegister: register, cloneFrom: row.assetId },
     });
   };
 
@@ -606,24 +660,6 @@ const ReportPage = () => {
   const handleRestored = (message) => {
     setRestoring(null);
     setBanner({ text: message, kind: 'success' });
-  };
-
-  const finishBulkEdit = (result) => {
-    setBulkEditing(null);
-    clearSelection();
-    if (result.approvalRequested) {
-      setBanner({
-        text: `Sent to the IT head for approval: mark ${result.approvalRequested.count.toLocaleString('en-IN')} `
-          + `${meta.one}(s) as sold. Nothing has changed yet; they are locked until the IT head decides.`,
-        kind: 'info',
-      });
-      return;
-    }
-    const parts = [`${result.updated.toLocaleString('en-IN')} asset(s) updated`];
-    if (result.unchanged) parts.push(`${result.unchanged} already had these values`);
-    if (result.skippedDeleted) parts.push(`${result.skippedDeleted} deleted asset(s) skipped`);
-    if (result.notFound) parts.push(`${result.notFound} no longer in the register`);
-    setBanner({ text: `${parts.join(', ')}.`, kind: result.updated ? 'success' : 'info' });
   };
 
   const renderFilterControl = (col) => {
@@ -790,14 +826,14 @@ const ReportPage = () => {
                   <button
                     type="button"
                     className="export-menu-item"
-                    onClick={() => { setExportMenuOpen(false); exportCSV(shownRows(), register); }}
+                    onClick={async () => { setExportMenuOpen(false); exportCSV(await rowsToDownload(), register); }}
                   >
                     <FileSpreadsheet size={14} /> CSV
                   </button>
                   <button
                     type="button"
                     className="export-menu-item"
-                    onClick={() => { setExportMenuOpen(false); exportXLSX(shownRows(), register); }}
+                    onClick={async () => { setExportMenuOpen(false); exportXLSX(await rowsToDownload(), register); }}
                   >
                     <FileSpreadsheet size={14} /> Excel
                   </button>
@@ -932,6 +968,22 @@ const ReportPage = () => {
               </div>
             )}
           </div>
+
+          {isSoftware && (
+            <button
+              type="button"
+              className={`filter-pill expired-pill${hideExpired ? ' active' : ''}`}
+              onClick={() => { setHideExpired((h) => !h); setPage(1); }}
+              aria-pressed={hideExpired}
+              title={hideExpired
+                ? `Expired software is hidden (${expiredCount}) — click to show it again`
+                : `Hide the expired software (${expiredCount}) — their Renewal Date has passed`}
+            >
+              {hideExpired ? <EyeOff size={13} /> : <Eye size={13} />}
+              <span>Expired</span>
+              <span className="expired-pill-count">{expiredCount}</span>
+            </button>
+          )}
 
           {fieldHasMasters && (
             <div className="filter-pill-wrap" ref={valueRef}>
@@ -1076,19 +1128,6 @@ const ReportPage = () => {
             )}
             <button type="button" className="bulk-link" onClick={clearSelection}>Clear</button>
             <div className="bulk-actions">
-              {canWrite && (
-                <button
-                  type="button"
-                  className="btn-secondary bulk-edit-btn"
-                  disabled={expiredSelected > 0}
-                  title={expiredSelected > 0
-                    ? `${expiredSelected} of the selected ${expiredSelected === 1 ? 'has' : 'have'} expired and cannot be edited — untick ${expiredSelected === 1 ? 'it' : 'them'} first`
-                    : undefined}
-                  onClick={() => setBulkEditing([...selected])}
-                >
-                  <Layers size={14} /> Edit selected
-                </button>
-              )}
               {!isSoftware && (
                 <button
                   type="button"
@@ -1227,9 +1266,9 @@ const ReportPage = () => {
                       <button
                         type="button"
                         className="icon-btn"
-                        title={editLockedAsExpired(row, register) ? EXPIRED_EDIT_NOTE : 'Edit'}
+                        title={editLockedAsExpired(row, register, canEditExpired) ? EXPIRED_EDIT_NOTE : 'Edit'}
                         aria-label="Edit"
-                        disabled={editLockedAsExpired(row, register)}
+                        disabled={editLockedAsExpired(row, register, canEditExpired)}
                         onClick={() => setEditing(row)}
                       >
                         <Pencil size={13} />
@@ -1350,6 +1389,24 @@ const ReportPage = () => {
                       );
                     }
 
+                    // A peripheral's User: who has the asset it is linked to --
+                    // shown like the Assets report's Assigned User.
+                    if (col.key === 'linkedUserText' && String(row.linkedUserText || '').trim()) {
+                      const people = row.linkedUserText.split(',').map((s) => s.trim()).filter(Boolean);
+                      return (
+                        <td key={col.key} title={row.linkedAssetText ? `User of ${row.linkedAssetText}` : undefined}>
+                          {people.length === 1 ? (
+                            <div className="user-avatar-cell">
+                              <span className="user-cell-avatar" style={{ background: getAvatarColor(people[0]) }}>
+                                {getUserInitials(people[0])}
+                              </span>
+                              <span className="user-cell-name">{people[0]}</span>
+                            </div>
+                          ) : row.linkedUserText}
+                        </td>
+                      );
+                    }
+
                     if (col.key === 'user') {
                       const hasUser = row.user && row.user !== 'N/A' && !isNotRecorded(row.user);
                       if (!hasUser) {
@@ -1420,6 +1477,17 @@ const ReportPage = () => {
                           ) : (
                             <span className="serial-mono">{row[col.key]}</span>
                           )}
+                        </td>
+                      );
+                    }
+
+                    // A software's Windows activation key: hidden (XXXX) with the eye button.
+                    if (col.key === 'windowsKey') {
+                      return (
+                        <td key={col.key}>
+                          {String(row.windowsKey ?? '').trim()
+                            ? <SecretSerial record={row} field="windowsKey" />
+                            : <span className="cell-empty">{NOT_RECORDED}</span>}
                         </td>
                       );
                     }
@@ -1520,14 +1588,6 @@ const ReportPage = () => {
             queue={scanning}
             onClose={() => setScanning(null)}
             onFinished={finishScan}
-          />
-        )}
-
-        {bulkEditing && (
-          <BulkEditModal
-            ids={bulkEditing}
-            onClose={() => setBulkEditing(null)}
-            onDone={finishBulkEdit}
           />
         )}
 

@@ -82,7 +82,10 @@ FIELD_LABELS = {
     "price": "Price per License",
     "vendor": "Vendor Name",
     "startDate": "Start Date",
+    "windowsKey": "Windows Activation Key",
     "movedFrom": "Moved from",
+    "renewal": "Renewed with",
+    "renewalReminder": "Daily renewal reminder",
     "scrapLinkedPeripherals": "Also scrap the linked peripherals",
     "scrapSharedPeripherals": "Also scrap shared peripherals (taken off their other assets)",
 }
@@ -104,7 +107,7 @@ def field_label(key: str, register: Optional[Register] = None) -> str:
     return FIELD_LABELS.get(key, key)
 
 ASSET_KEYS = [
-    "srl", "assetId", "sapId", "type", "assetTag", "model", "make", "description",
+    "srl", "windowsKey", "assetId", "sapId", "type", "assetTag", "model", "make", "description",
     "status", "availability",
     "user", "email", "department",
     "location", "site", "floor",
@@ -116,7 +119,7 @@ SERVER_ASSIGNED_KEYS = {
     "assetId", "availability", "serviceTag", "previousStatus", "site",
 }
 
-NOT_ON_PERIPHERALS = {"user", "email"}
+NOT_ON_PERIPHERALS = {"user", "email", "windowsKey"}
 
 SOFTWARE_KEYS = [
     "assetTag", "version", "status", "srl", "quantity", "poNo",
@@ -165,6 +168,7 @@ _KEY_TO_ATTR = {
     "price": "price",
     "vendor": "vendor",
     "startDate": "start_date",
+    "windowsKey": "windows_key",
 }
 
 _ATTRS_BY_MODEL: dict[type, dict[str, str]] = {}
@@ -329,6 +333,52 @@ def clean_srl(value: Any) -> Optional[str]:
     return text.upper() or None
 
 
+# What the comments column holds (models.RegisterItemBase.comments).
+COMMENTS_MAX_LENGTH = 2000
+
+# A peripheral's comments after untagging: "<its comment>, Untagged Because:
+# <why>". One reason at a time -- untagging again edits it.
+UNTAG_MARKER = "Untagged Because:"
+_UNTAG_SPLIT = re.compile(r"\s*,?\s*untagged because:\s*", re.IGNORECASE)
+
+
+def split_untag_comment(text: Any) -> tuple[str, Optional[str]]:
+    """(the comment itself, the untag reason or None)."""
+    raw = str(text or "").strip()
+    parts = _UNTAG_SPLIT.split(raw, maxsplit=1)
+    if len(parts) == 1:
+        return raw, None
+    return parts[0].strip().rstrip(",").strip(), parts[1].strip()
+
+
+def join_untag_comment(base: Any, reason: Any) -> str:
+    base = str(base or "").strip().rstrip(",").strip()
+    reason = str(reason or "").strip()
+    if not reason:
+        return base
+    return f"{base}, {UNTAG_MARKER} {reason}" if base else f"{UNTAG_MARKER} {reason}"
+
+# A Windows activation key: plain text, saved as typed (any characters,
+# spaces included) -- only trimmed. The column holds up to this many.
+WINDOWS_KEY_LENGTH = 255
+
+
+def clean_windows_key(value: Any) -> Optional[str]:
+    text = "" if value is None else str(value).strip()
+    return text or None
+
+
+def windows_key_error(data: dict[str, Any], register: Register = ASSETS) -> Optional[str]:
+    # No format rule; only what the column can hold.
+    if "windowsKey" not in data or _blank(data.get("windowsKey")):
+        return None
+    value = clean_windows_key(data["windowsKey"])
+    if len(value) > WINDOWS_KEY_LENGTH:
+        return (f"{field_label('windowsKey', register)} can be at most {WINDOWS_KEY_LENGTH} "
+                f"characters (got {len(value)})")
+    return None
+
+
 def srl_format_error(data: dict[str, Any], register: Register = ASSETS, current: Any = None) -> Optional[str]:
     if "srl" not in data or _blank(data.get("srl")):
         return None
@@ -401,6 +451,10 @@ def validate_asset_fields(
         problem = assigned_date_problem(data, effective_status, current, register)
         if problem:
             errors.append(problem)
+    if register is ASSETS:
+        win_error = windows_key_error(data, register)
+        if win_error:
+            errors.append(win_error)
 
     errors.extend(id_format_errors(data, register, current))
     return errors
@@ -414,7 +468,7 @@ def assigned_date_problem(data: dict[str, Any], status: Any, current: Any = None
     if not given:
         return None
     if status is None and current is None:
-        return None  # bulk edit: each record's own status decides, when it is saved
+        return None  # no status and no record to judge by: nothing to check here
     stored = str(getattr(current, "assigned_date", None) or "").strip() if current is not None else ""
     if given == stored or is_in_use(status):
         return None
@@ -453,15 +507,107 @@ def licence_expired(item) -> bool:
     return bool(DATE_RE.match(renews)) and renews < today_ist().isoformat()
 
 
+def reminders_muted(item) -> bool:
+    """The daily renewal reminder is stopped for this software -- for its
+    current Renewal Date only (renewed, the reminders apply again)."""
+    muted = str(getattr(item, "reminder_muted_for", None) or "").strip()
+    return bool(muted) and muted == str(getattr(item, "warranty_end", None) or "").strip()
+
+
+def set_reminders(db: Session, item, on: bool, username: str) -> None:
+    """Stop (on=False) or resume the daily renewal reminder for a software."""
+    was_on = not reminders_muted(item)
+    if was_on == on:
+        return
+    item.reminder_muted_for = None if on else item.warranty_end
+    item.updated_by = username
+    record_event(db, item, EVENT_UPDATED, username, field="renewalReminder",
+                 old_value="On" if was_on else "Off", new_value="On" if on else "Off")
+    db.commit()
+    db.refresh(item)
+
+
 def software_expired(item) -> bool:
-    """An expired software in the register: it cannot be edited."""
+    """An expired software in the register: locked -- only a superadmin or a
+    verifier may edit it (roles.can_edit_expired)."""
     return is_verified(item) and licence_expired(item)
+
+
+def expired_locked_for(item, role: Optional[str]) -> bool:
+    """This expired software cannot be edited by someone with this profile."""
+    from app import roles
+    return software_expired(item) and not roles.can_edit_expired(role)
+
+
+def _same_name(a: Any, b: Any) -> bool:
+    return " ".join(str(a or "").split()).lower() == " ".join(str(b or "").split()).lower()
+
+
+def expired_renewal_matches(db: Session, name: Any, srl: Any, exclude_id: Optional[str] = None) -> list:
+    """Expired softwares in the register with this Software Name and Serial
+    Number (capitals and extra spaces ignored) -- what a new entry can renew.
+    None without a serial. Latest Renewal Date first."""
+    key = normalize_srl(srl)
+    if not key or not str(name or "").strip():
+        return []
+    model = registers.SOFTWARES.model
+    rows = db.execute(select(model).where(
+        model.is_deleted.is_(False), func.lower(func.trim(model.srl)) == key,
+    )).scalars().all()
+    hits = [r for r in rows if r.id != exclude_id and is_verified(r) and licence_expired(r)
+            and _same_name(r.asset_tag, name)]
+    return sorted(hits, key=lambda r: (r.warranty_end or "", r.asset_id or ""), reverse=True)
+
+
+def renewal_dict(item) -> dict[str, Any]:
+    return {"id": item.id, "assetId": item.asset_id, "assetTag": item.asset_tag,
+            "version": item.version, "vendor": item.vendor, "quantity": item.quantity,
+            "startDate": item.start_date, "warrantyEnd": item.warranty_end}
+
+
+def renewal_target(db: Session, entry):
+    """The expired software this waiting entry renews, if it still can: it
+    exists, is still expired, and still has the entry's name and serial."""
+    target_id = getattr(entry, "renews_id", None)
+    if not target_id:
+        return None
+    return next((t for t in expired_renewal_matches(db, entry.asset_tag, entry.srl, exclude_id=entry.id)
+                 if t.id == target_id), None)
+
+
+# What a renewal copies from the new entry onto the expired software: every
+# field filled in on the entry (blank ones keep the old value).
+RENEWAL_KEYS = [k for k in SOFTWARE_KEYS if k not in ("assetTag", "srl")]
+
+
+def apply_renewal(db: Session, entry, target, username: str):
+    """A verified renewal: the expired software is overwritten with what was
+    filled in on the new entry (keeping its Software ID and history), and the
+    entry -- only a vehicle -- goes. Both histories record it."""
+    fields = {}
+    for key in RENEWAL_KEYS:
+        value = getattr(entry, _KEY_TO_ATTR[key], None)
+        if not _blank(value):
+            fields[key] = value
+    before = _history_snapshot(target)
+    _apply_asset_fields(target, fields)
+    target.updated_by = username
+    record_event(db, target, EVENT_UPDATED, username, field="renewal",
+                 old_value=None, new_value=entry.asset_id)
+    record_field_changes(db, target, before, username)
+    record_event(db, entry, EVENT_UPDATED, username, field="renewal",
+                 old_value=None, new_value=f"renewed {target.asset_id}")
+    db.delete(entry)
+    db.commit()
+    db.refresh(target)
+    return target
 
 
 def expired_edit_error(item) -> str:
     from app.datefmt import display_date
     return (f"{item.asset_id} has expired -- its Renewal Date "
-            f"({display_date(item.warranty_end)}) has passed -- so it cannot be edited.")
+            f"({display_date(item.warranty_end)}) has passed -- so only a superadmin or a "
+            "verifier can edit it.")
 
 
 def software_rule_errors(data: dict[str, Any], current: Any = None) -> list[str]:
@@ -714,6 +860,8 @@ def _apply_asset_fields(asset, data: dict[str, Any]) -> None:
             value = clean_price(value)
         elif key == "srl":
             value = clean_srl(value)
+        elif key == "windowsKey":
+            value = clean_windows_key(value)
         setattr(asset, attr, value)
 
     for column in type(asset).__table__.columns:
@@ -994,18 +1142,33 @@ def _activity_filters(feed, *, query="", actor="", category="", action="",
     filters.extend(_ist_day_filters(feed.c.at, date_from, date_to))
 
     if query:
-        like = f"%{query.strip().lower()}%"
-        filters.append(or_(
-            func.lower(feed.c.actor).like(like),
-            func.lower(feed.c.summary).like(like),
-            func.lower(feed.c.target).like(like),
-            func.lower(feed.c.action).like(like),
-            func.lower(feed.c.field).like(like),
-            func.lower(feed.c.old_value).like(like),
-            func.lower(feed.c.new_value).like(like),
-        ))
+        # Whole words, as every search box (app/search.py).
+        from app import search
+        filters.append(search.sql_match_any(
+            (feed.c.actor, feed.c.summary, feed.c.target, feed.c.action, feed.c.field,
+             feed.c.old_value, feed.c.new_value), query))
 
     return filters
+
+
+def added_comment(old: Any, new: Any) -> Optional[str]:
+    """A comment added after the existing ones: just the part that was added.
+    None when the comments were otherwise changed."""
+    before = str(old or "").strip()
+    after = str(new or "").strip()
+    if not after or after == before or not after.startswith(before):
+        return None
+    return after[len(before):].lstrip(" ,\t\r\n").strip() or None
+
+
+def untag_reason_change(old: Any, new: Any) -> Optional[str]:
+    """Only the untag reason was set or changed (the comment itself kept):
+    the new reason. None otherwise."""
+    old_base, old_reason = split_untag_comment(old)
+    new_base, new_reason = split_untag_comment(new)
+    if new_reason and new_base == old_base and new_reason != old_reason:
+        return new_reason
+    return None
 
 
 def activity_row_dict(row, roles_by_actor: dict[str, str]) -> dict[str, Any]:
@@ -1014,7 +1177,13 @@ def activity_row_dict(row, roles_by_actor: dict[str, str]) -> dict[str, Any]:
     old_value = secret_serials.shown_event_value(row.category, row.field, row.old_value)
     new_value = secret_serials.shown_event_value(row.category, row.field, row.new_value)
     if not summary:
-        if row.field:
+        reason = untag_reason_change(old_value, new_value) if row.field == "comments" else None
+        added = added_comment(old_value, new_value) if row.field == "comments" and not reason else None
+        if reason:
+            summary = f"Untagged because: {reason}"
+        elif added:
+            summary = f"Added comment: {added}"
+        elif row.field:
             old = old_value or "—"
             new = new_value or "—"
             summary = f"{row.field}: {old} → {new}"
@@ -1164,24 +1333,15 @@ def _history_filters(
         filters.append(AssetEvent.field == field)
     filters.extend(_ist_day_filters(AssetEvent.at, date_from, date_to))
 
+    # Whole words, as every search box (app/search.py).
+    from app import search
     if query and search_in:
-        like = f"%{query.strip().lower()}%"
-        columns = _history_search_columns(model)[search_in]
-        filters.append(or_(*(func.lower(col).like(like) for col in columns)))
+        filters.append(search.sql_match_any(_history_search_columns(model)[search_in], query))
     elif query:
-        like = f"%{query.strip().lower()}%"
-        filters.append(or_(
-            func.lower(AssetEvent.asset_number).like(like),
-            func.lower(AssetEvent.old_value).like(like),
-            func.lower(AssetEvent.new_value).like(like),
-            func.lower(AssetEvent.actor).like(like),
-            func.lower(AssetEvent.field).like(like),
-            func.lower(model.asset_id).like(like),
-            func.lower(model.asset_tag).like(like),
-            func.lower(model.model).like(like),
-            func.lower(model.srl).like(like),
-            func.lower(model.type).like(like),
-        ))
+        filters.append(search.sql_match_any(
+            (AssetEvent.asset_number, AssetEvent.old_value, AssetEvent.new_value, AssetEvent.actor,
+             AssetEvent.field, model.asset_id, model.asset_tag, model.model, model.srl, model.type),
+            query))
 
     return filters
 
@@ -1388,10 +1548,13 @@ def lookup_assets(
         if found:
             return query, key, found
 
+    # Then a name holding the typed words, whole (app/search.py) -- "dell"
+    # finds "DELL LAPTOP 12", not "DELLA".
+    from app import search
     partial = []
     for reg in searched:
         partial.extend(db.execute(
-            select(reg.model).where(func.lower(reg.model.asset_tag).like(f"%{needle}%"),
+            select(reg.model).where(search.sql_match(reg.model.asset_tag, needle),
                                     reg.model.verification == VERIFIED)
             .order_by(reg.model.asset_id).limit(25)
         ).scalars().all())
@@ -1463,7 +1626,8 @@ def update_asset(db: Session, asset, data: dict[str, Any], username: str,
     """Save changes to a record. An asset that becomes sold lets go of its
     linked peripherals as scrapping does: they go to stock -- or, with
     scrap_linked (and scrap_shared for shared ones), are scrapped. What
-    happened is left on asset.sale_released for the caller."""
+    happened is left on asset.sale_released for the caller. (An asset is
+    sent to stock only with no peripherals linked: stock_blockers.)"""
     before = _history_snapshot(asset)
     status_before = asset.status
     if handing_over_from_stock(asset, data):
@@ -1480,6 +1644,8 @@ def update_asset(db: Session, asset, data: dict[str, Any], username: str,
             and is_sold(asset.status) and not is_sold(status_before)):
         released = _unlink_on_scrap(db, asset, username, scrap_linked=scrap_linked,
                                     scrap_shared=scrap_shared)
+    # (An asset is sent to stock only once its peripherals are untagged -- the
+    # API refuses it before this: going_to_stock / stock_blockers.)
     sync_masters_from_values(db, data, register)
     db.commit()
     db.refresh(asset)
@@ -1487,7 +1653,8 @@ def update_asset(db: Session, asset, data: dict[str, Any], username: str,
         asset.sale_released = {"toStock": [p.asset_id for p in released["toStock"]],
                                "scrapped": [p.asset_id for p in released["scrapped"]],
                                "unlinked": [r.asset_id for r in released["unlinked"]],
-                               "offOthers": [a.asset_id for a in released["offOthers"]]}
+                               "offOthers": [a.asset_id for a in released["offOthers"]],
+                               "shared": [p.asset_id for p in released["shared"]]}
     return asset
 
 
@@ -1546,7 +1713,7 @@ def _unlink_on_scrap(db: Session, item, username: Optional[str],
     Returns {"toStock": [...], "scrapped": [...], "unlinked": [...], "offOthers": [...]}.
     """
     reg = registers.of(item)
-    out: dict[str, list] = {"toStock": [], "scrapped": [], "unlinked": [], "offOthers": []}
+    out: dict[str, list] = {"toStock": [], "scrapped": [], "unlinked": [], "offOthers": [], "shared": []}
     if reg is ASSETS:
         stock = None
         for peripheral in linked_peripherals(db, item.id):
@@ -1562,6 +1729,7 @@ def _unlink_on_scrap(db: Session, item, username: Optional[str],
                 # Still plugged into another asset (shared): it only comes off this
                 # one -- unless asked to scrap shared ones too, off all of them.
                 if not (scrap_linked and scrap_shared) or is_sold(peripheral.status):
+                    out["shared"].append(peripheral)
                     continue
                 out["offOthers"] += [a for a in _take_off_all_assets(db, peripheral, username)
                                      if a not in out["offOthers"]]
@@ -1602,6 +1770,30 @@ def _unlink_on_scrap(db: Session, item, username: Optional[str],
             record_event(db, item, EVENT_UPDATED, username, field="linkedAsset",
                          old_value=", ".join(a.asset_id or "" for a in on), new_value=None)
     return out
+
+
+def stock_blockers(db: Session, asset, new_status: Any, keep_ids: Optional[list[str]] = None) -> list:
+    """An asset is sent to stock only once its peripherals are untagged: the
+    peripherals still linked that stop this asset going to In Stock now
+    (empty when it is not going to stock, or has none). `keep_ids`: the
+    peripherals the same save leaves linked (None: as they are now)."""
+    if registers.of(asset) is not ASSETS or asset.is_deleted:
+        return []
+    if not is_in_stock(new_status) or is_in_stock(asset.status):
+        return []
+    on = linked_peripherals(db, asset.id)
+    if keep_ids is not None:
+        keep = set(keep_ids)
+        on = [p for p in on if p.id in keep]
+    return on
+
+
+def stock_blocked_message(asset, peripherals: list) -> str:
+    names = ", ".join(peripheral_label(p) for p in peripherals)
+    return (f"{asset.asset_id} still has {len(peripherals)} peripheral"
+            f"{'s' if len(peripherals) != 1 else ''} linked ({names}). Untag "
+            f"{'it' if len(peripherals) == 1 else 'them'} first -- choosing what happens to "
+            f"{'it' if len(peripherals) == 1 else 'each'} -- then send the asset to stock.")
 
 
 def delete_asset(db: Session, asset, username: Optional[str] = None, scrap_linked: bool = False,
@@ -1905,8 +2097,13 @@ def take_out_of_stock(db: Session, peripheral, asset, username: Optional[str], s
 
 
 def link_peripherals(
-    db: Session, asset, peripheral_ids: list[str], username: Optional[str] = None
+    db: Session, asset, peripheral_ids: list[str], username: Optional[str] = None,
+    release: Optional[dict[str, dict[str, Any]]] = None,
 ) -> dict[str, Any]:
+    """Make the asset's linked peripherals exactly these. A peripheral taken
+    off it gets the status and comments chosen when it was untagged
+    (`release` = {peripheral id: {"status", "comments"}}, checked by the
+    caller), recorded in its history."""
     wanted = [str(i) for i in (peripheral_ids or []) if str(i or "").strip()]
     found = {}
     if wanted:
@@ -1933,6 +2130,14 @@ def link_peripherals(
                      field="linkedAsset", old_value=asset.asset_id, new_value=None)
         if not linked_assets(db, pid):
             peripheral.assigned_date = None
+        chosen = (release or {}).get(pid)
+        if chosen:
+            # Untagged: the status (and comments) chosen for it.
+            before = _history_snapshot(peripheral)
+            _apply_asset_fields(peripheral, {k: chosen[k] for k in ("status", "comments") if k in chosen})
+            if username:
+                peripheral.updated_by = username
+            record_field_changes(db, peripheral, before, username)
         unlinked.append(peripheral)
 
     for pid in wanted:
@@ -2038,34 +2243,6 @@ def clear_all_registers(db: Session) -> dict[str, int]:
     from app import type_codes
     type_codes.reset_counters(db)
     return counts
-
-
-def update_assets(
-    db: Session, assets: list, changes: dict[str, Any], username: str
-) -> int:
-    register = registers.of(assets[0]) if assets else ASSETS
-    canonicalise_master_values(changes, master_value_index(db), register)
-
-    changed = 0
-    in_use = None
-    for asset in assets:
-        before = _history_snapshot(asset)
-        status_before = asset.status
-        if handing_over_from_stock(asset, changes):
-            in_use = in_use or in_use_status(db)
-            _apply_asset_fields(asset, {**changes, "status": in_use})
-        else:
-            _apply_asset_fields(asset, changes)
-        if record_field_changes(db, asset, before, username):
-            asset.updated_by = username
-            changed += 1
-        # Sold in bulk: the asset's linked peripherals go to stock (as on scrapping).
-        if (register is ASSETS and not asset.is_deleted
-                and is_sold(asset.status) and not is_sold(status_before)):
-            _unlink_on_scrap(db, asset, username)
-    sync_masters_from_values(db, changes, register)
-    db.commit()
-    return changed
 
 
 DEDUPE_OFF = "none"
@@ -2195,9 +2372,10 @@ def bulk_import_assets(
                          f"In Use (this row is {str(row.get('status') or 'blank').strip()!r}) -- "
                          "imported without it")
             row["assignedDate"] = ""
-        if register is registers.SOFTWARES and secret_serials.drop_mask(row):
-            notes.append(f"{field_label('srl', register)} was the hidden placeholder "
-                         f"{secret_serials.MASK} -- imported without a serial number")
+        for key in secret_serials.drop_mask(row, register.key):
+            notes.append(f"{field_label(key, register)} was the hidden placeholder "
+                         f"{secret_serials.MASK} -- imported without a "
+                         f"{secret_serials.SECRET_LABELS[key]}")
 
         row_errors = validate_asset_fields(row, partial=False, register=register)
         reserved = reserved_status_error(row.get("status"))
@@ -2500,6 +2678,15 @@ def update_master(
     return row, renamed
 
 
+def set_restock_threshold(db: Session, row: AssetType, threshold: Optional[int]) -> AssetType:
+    """Set (or clear, with None) a peripheral type's restock threshold
+    (checked by the caller). The stock alert re-checks it within a minute."""
+    row.restock_threshold = threshold
+    db.commit()
+    db.refresh(row)
+    return row
+
+
 def rename_asset_values(db: Session, spec: MasterSpec, old_name: str, new_name: str) -> int:
     renamed = 0
     for reg in _spec_registers(spec):
@@ -2666,6 +2853,7 @@ def master_to_dict(row: Any, category: str) -> dict[str, Any]:
         d["isShared"] = bool(row.is_shared)
         d["code"] = row.code
         d["usedFor"] = row.used_for or "both"
+        d["restockThreshold"] = row.restock_threshold
     if isinstance(row, Make):
         d["classification"] = row.classification
     return d
@@ -2698,7 +2886,51 @@ def _yes_no(value: Any) -> Optional[bool]:
     return None
 
 
-def import_masters(db: Session, lists: dict[str, Any]) -> dict[str, Any]:
+def _type_extras(db: Session, row, item: dict[str, Any], name: str, can_recode: bool,
+                 note) -> None:
+    """The Types sheet's Abbreviation and Restock threshold columns, for a
+    type just added or already in the list. A column the sheet does not have
+    leaves that setting alone. The abbreviation is taken from a superadmin
+    only (checked and unique); the restock threshold applies to peripheral
+    types (blank = not watched)."""
+    from app import stock_alerts, type_codes
+    if "code" in item:
+        code = type_codes.clean_code(item.get("code"))
+        current = (row.code or "").upper()
+        if code and code != current:
+            if not can_recode:
+                note(f'the abbreviation of "{name}" was left as {current or "made up from its name"} '
+                     "-- only a superadmin can choose or change an abbreviation")
+            elif type_codes.code_problem(code):
+                note(f'"{name}": {type_codes.code_problem(code)} -- abbreviation left as '
+                     f'{current or "made up from its name"}')
+            else:
+                owner = type_codes.find_code_owner(db, code, exclude_id=row.id)
+                if owner is not None:
+                    note(f'"{name}": the abbreviation {code} is already used by "{owner.name}" -- '
+                         f'left as {current or "made up from its name"}')
+                else:
+                    row.code = code
+    if "restockThreshold" in item:
+        raw = item.get("restockThreshold")
+        peripheral = type_codes.fits(row.used_for, type_codes.USE_PERIPHERAL)
+        if not peripheral:
+            if str(raw if raw is not None else "").strip():
+                note(f'"{name}" is not a peripheral type, so its restock threshold was not set')
+            return
+        text_value = str(raw if raw is not None else "").strip()
+        if text_value.endswith(".0"):  # a number Excel stored as 5.0
+            text_value = text_value[:-2]
+        threshold, problem = stock_alerts.check_threshold(text_value)
+        if problem:
+            note(f'"{name}": {problem} -- left as it was')
+        else:
+            row.restock_threshold = threshold
+
+
+def import_masters(db: Session, lists: dict[str, Any], can_recode: bool = False) -> dict[str, Any]:
+    """The Master Data workbook. `can_recode`: the uploader is a superadmin,
+    so the Types sheet's Abbreviation column is taken."""
     report: dict[str, Any] = {"lists": {}, "errors": []}
     for spec in MASTER_SPECS:
         items = lists.get(spec.key)
@@ -2715,6 +2947,11 @@ def import_masters(db: Session, lists: dict[str, Any]) -> dict[str, Any]:
         def skip(index: int, reason: str) -> None:
             counts["skipped"] += 1
             report["errors"].append({"list": spec.plural, "row": index, "reason": reason})
+
+        def noted(index: int):
+            # A setting on an otherwise taken row that could not be applied.
+            return lambda reason: report["errors"].append(
+                {"list": spec.plural, "row": index, "reason": reason, "partial": True})
 
         for index, item in enumerate(items):
             item = item if isinstance(item, dict) else {}
@@ -2757,31 +2994,40 @@ def import_masters(db: Session, lists: dict[str, Any]) -> dict[str, Any]:
             if row is None:
                 extra = ({"is_shared": bool(shared), "used_for": used_for}
                          if spec.model is AssetType else {})
-                db.add(spec.new_row(
+                new = spec.new_row(
                     name=name, description=description or None,
                     sort_order=next_order if order is None else order,
                     is_active=active, **extra,
-                ))
+                )
+                db.add(new)
+                if spec.model is AssetType:
+                    db.flush()  # its used_for / made-up abbreviation are filled in on flush
+                    _type_extras(db, new, item, name, can_recode, noted(index))
+                    db.flush()
                 if order is None:
                     next_order += 1
                 counts["added"] += 1
                 continue
 
-            before = (row.description, row.is_active, row.sort_order,
-                      getattr(row, "is_shared", None), getattr(row, "used_for", None))
+            def state():
+                return (row.description, row.is_active, row.sort_order,
+                        getattr(row, "is_shared", None), getattr(row, "used_for", None),
+                        getattr(row, "code", None), getattr(row, "restock_threshold", None))
+            before = state()
             row.is_active = active
             if spec.model is AssetType:
                 # A Type is fixed once added (description, order and sub-list
-                # included): only Active and Shared are taken from the sheet.
+                # included): only Active, Shared, the restock threshold and --
+                # from a superadmin -- the abbreviation are taken from the sheet.
                 if shared is not None:
                     row.is_shared = shared
+                _type_extras(db, row, item, name, can_recode, noted(index))
+                db.flush()
             else:
                 row.description = description or None
                 if order is not None:
                     row.sort_order = order
-            after = (row.description, row.is_active, row.sort_order,
-                     getattr(row, "is_shared", None), getattr(row, "used_for", None))
-            counts["updated" if after != before else "unchanged"] += 1
+            counts["updated" if state() != before else "unchanged"] += 1
         report["lists"][spec.key] = counts
 
     db.commit()
@@ -3419,6 +3665,61 @@ def deactivate_user(db: Session, user: User) -> None:
     db.commit()
 
 
+def count_active_superadmins(db: Session) -> int:
+    return int(db.execute(select(func.count()).select_from(User).where(
+        User.role == roles.SUPERADMIN, User.is_active.is_(True))).scalar_one())
+
+
+def assets_held_by(db: Session, user: User) -> list:
+    """The assets assigned to this person -- matched on their full name, or on
+    their Email ID -- that are still in the register or waiting in
+    Verification (not scrapped, not sold). Assets keep the holder as text."""
+    name = (user.full_name or "").strip().lower()
+    email = (user.email or "").strip().lower()
+    if not name and not email:
+        return []
+    conds = []
+    if name:
+        conds.append(func.lower(func.trim(Asset.user)) == name)
+    if email:
+        conds.append(func.lower(func.trim(Asset.email)) == email)
+    rows = db.execute(select(Asset).where(or_(*conds), Asset.is_deleted.is_(False))
+                      .order_by(Asset.asset_id)).scalars().all()
+    return [a for a in rows if not is_sold(a.status)]
+
+
+def release_holdings(db: Session, user: User, plan: dict[str, Any], username: str) -> dict[str, list]:
+    """Before deleting a user: take each asset they hold off them, as planned
+    ({asset id: "stock" or a user id to transfer it to}) -- checked by the
+    caller. Stock: In Stock, holder cleared (only an asset with no peripherals
+    linked -- stock_blockers).
+    Transfer: the new holder's name and Email ID. Recorded in each history."""
+    done: dict[str, list] = {"toStock": [], "transferred": []}
+    stock = None
+    for asset in assets_held_by(db, user):
+        choice = plan.get(asset.id)
+        if choice == "stock":
+            stock = stock or in_stock_status(db)
+            update_asset(db, asset, {"status": stock, "user": "", "email": ""}, username)
+            done["toStock"].append(asset.asset_id)
+        else:
+            holder = get_user(db, choice)
+            update_asset(db, asset, {"user": holder.full_name, "email": holder.email or ""}, username)
+            done["transferred"].append(f"{asset.asset_id} → {holder.full_name}")
+    return done
+
+
+def delete_user(db: Session, user: User) -> None:
+    """Remove one user record for good, with their own assistant chats.
+    Assets, their history and the Activity Log name people as text, so they
+    keep showing who it was."""
+    from app.models import AssistantConversation, AssistantProposal
+    db.query(AssistantProposal).filter(AssistantProposal.user_id == user.id).delete(synchronize_session=False)
+    db.query(AssistantConversation).filter(AssistantConversation.user_id == user.id).delete(synchronize_session=False)
+    db.delete(user)
+    db.commit()
+
+
 def peripheral_ref(peripheral) -> dict[str, Any]:
     return {
         "id": peripheral.id,
@@ -3433,7 +3734,20 @@ def peripheral_ref(peripheral) -> dict[str, Any]:
 
 def asset_ref(asset) -> dict[str, Any]:
     return {"id": asset.id, "assetId": asset.asset_id,
-            "assetTag": asset.asset_tag, "model": asset.model}
+            "assetTag": asset.asset_tag, "model": asset.model, "user": asset.user or ""}
+
+
+def linked_user_text(refs: list[dict[str, Any]]) -> str:
+    """A peripheral's User column in the Report: the people the asset(s) it
+    is linked to are assigned to (Linked To shows the asset IDs). An asset
+    with nobody assigned adds no name. Each name once (a printer shared by
+    one person's two machines)."""
+    out: list[str] = []
+    for ref in refs:
+        who = str(ref.get("user") or "").strip()
+        if who and who.lower() not in (o.lower() for o in out):
+            out.append(who)
+    return ", ".join(out)
 
 
 def asset_to_dict(asset, links=None, linked_to=None, shared=None,  # noqa: C901
@@ -3448,6 +3762,9 @@ def asset_to_dict(asset, links=None, linked_to=None, shared=None,  # noqa: C901
         d["srl"] = secret_serials.shown(asset, reveal=reveal_serial)
         d["srlMasked"] = bool(asset.srl) and not reveal_serial
     elif registers.of(asset) is ASSETS:
+        # An asset's Windows activation key is a secret the same way.
+        d["windowsKey"] = secret_serials.shown(asset, reveal=reveal_serial, field="windowsKey")
+        d["windowsKeyMasked"] = bool(asset.windows_key) and not reveal_serial
         refs = [peripheral_ref(p) for p in (links or [])]
         d["linkedPeripherals"] = refs
         d["linkedPeripheralsText"] = ", ".join(r["label"] for r in refs if r["label"])
@@ -3455,6 +3772,7 @@ def asset_to_dict(asset, links=None, linked_to=None, shared=None,  # noqa: C901
         on = [asset_ref(a) for a in (linked_to or [])]
         d["linkedAssets"] = on
         d["linkedAssetText"] = ", ".join(a["assetId"] or "" for a in on if a["assetId"])
+        d["linkedUserText"] = linked_user_text(on)
         d["isSharedType"] = is_shared_peripheral(asset, shared or set())
     d["createdAt"] = asset.created_at.isoformat() if asset.created_at else None
     d["updatedAt"] = asset.updated_at.isoformat() if asset.updated_at else None
@@ -3463,6 +3781,11 @@ def asset_to_dict(asset, links=None, linked_to=None, shared=None,  # noqa: C901
     d["isDeleted"] = bool(asset.is_deleted)
     # Software past its Renewal Date: the app shows it as Expired, with no Usage.
     d["expired"] = licence_expired(asset)
+    if registers.of(asset) is registers.SOFTWARES:
+        # A waiting entry made to renew an expired software (its id).
+        d["renewsId"] = getattr(asset, "renews_id", None)
+        # The daily renewal reminder is stopped for it (this Renewal Date).
+        d["remindersMuted"] = reminders_muted(asset)
     d["verification"] = asset.verification or VERIFIED
     d["verifiedBy"] = asset.verified_by
     d["verifiedAt"] = asset.verified_at.isoformat() if asset.verified_at else None

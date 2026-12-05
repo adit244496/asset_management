@@ -335,13 +335,13 @@ const AdminControlsModal = ({ onClose }) => {
 
           {access && (
             <section className="admin-card admin-access">
-              <h3><EyeOff size={15} /> Software serial numbers</h3>
+              <h3><EyeOff size={15} /> Hidden keys</h3>
               <p className="admin-muted">
-                Software serial numbers (licence keys) are shown as {access.mask || 'XXXX'} everywhere.
-                The profiles ticked here get an eye button beside them to see one; each time it is used,
-                it is recorded in the Activity Log.
+                Software serial numbers (licence keys) and assets&rsquo; Windows activation keys are
+                shown as {access.mask || 'XXXX'} everywhere. The profiles ticked here get an eye button
+                beside them to see one; each time it is used, it is recorded in the Activity Log.
               </p>
-              <div className="admin-roles" role="group" aria-label="Profiles that can see software serial numbers">
+              <div className="admin-roles" role="group" aria-label="Profiles that can see the hidden keys">
                 {access.choices.map((role) => {
                   const always = (access.alwaysAllowed || []).includes(role);
                   return (

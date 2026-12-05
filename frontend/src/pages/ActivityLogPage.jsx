@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FileText, ScrollText, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FileText, ScrollText, ShieldAlert, Upload } from 'lucide-react';
 import api, { errorMessage } from '../api';
 import ActivityReport from '../components/ActivityReport';
 import Banner from '../components/Banner';
@@ -138,6 +138,39 @@ const ActivityLogPage = () => {
     }
   };
 
+  // A cleared Activity Log brought back from the data-export email.
+  const uploadRef = useRef(null);
+  const [uploading, setUploading] = useState(false);
+  const uploadActivity = async (file) => {
+    if (!file) return;
+    if (!/\.(csv|zip)$/i.test(file.name)) {
+      setBanner({ text: 'Choose the activity-log .csv from the data-export email, or the whole .zip.', kind: 'error' });
+      return;
+    }
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await api.post('/activity/import', form);
+      const r = res.data || {};
+      const n = (v) => (v || 0).toLocaleString('en-IN');
+      setBanner({
+        text: `Uploaded ${file.name}: ${n(r.added)} action(s) added back, ${n(r.shownAgain)} record change(s) `
+          + 'shown again'
+          + (r.addedAsText ? `, ${n(r.addedAsText)} change(s) of records no longer here added as text` : '')
+          + (r.alreadyThere ? `; ${n(r.alreadyThere)} were already in the log` : '')
+          + (r.unreadable ? `; ${n(r.unreadable)} line(s) could not be read` : '') + '.',
+        kind: 'success',
+      });
+      setLoading(true);
+      await load();
+    } catch (err) {
+      setBanner({ text: errorMessage(err, 'Could not upload the activity log.'), kind: 'error' });
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const items = data?.items || [];
   const total = data?.total || 0;
   const from = total === 0 ? 0 : page * PAGE_SIZE + 1;
@@ -161,8 +194,24 @@ const ActivityLogPage = () => {
   return (
     <div className="page-scroll activity-page">
       <div className="page-card">
-        <div className="page-header">
+        <div className="page-header activity-header">
           <h1><ScrollText size={19} /> Activity Log</h1>
+          <button
+            type="button"
+            className="btn-secondary activity-upload-btn"
+            disabled={uploading}
+            onClick={() => uploadRef.current?.click()}
+            title="Bring a cleared Activity Log back: the activity-log .csv (or the whole .zip) from the data-export email"
+          >
+            <Upload size={14} /> {uploading ? 'Uploading…' : 'Upload activity'}
+          </button>
+          <input
+            ref={uploadRef}
+            type="file"
+            accept=".csv,.zip"
+            hidden
+            onChange={(e) => { uploadActivity(e.target.files?.[0]); e.target.value = ''; }}
+          />
         </div>
 
         <Banner banner={banner} onDismiss={() => setBanner(null)} />

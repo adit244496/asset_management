@@ -59,6 +59,15 @@ def _change(ev: AssetEvent, register: Register) -> str:
         return f"Verified by SAP ID {ev.new_value}" if ev.new_value else action
     field = _label(ev.field, register)
     old, new = _shown(ev, ev.old_value), _shown(ev, ev.new_value)
+    if ev.field == "comments":
+        # Only the untag reason set or changed, or a comment added after the
+        # existing ones: just that.
+        reason = crud.untag_reason_change(ev.old_value, ev.new_value)
+        if reason:
+            return f"Untagged because: {reason}"
+        added = crud.added_comment(ev.old_value, ev.new_value)
+        if added:
+            return f"Comment added: {added}"
     if old and new:
         return f"{field}: {old} → {new}"
     if new:

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { UploadCloud, X } from 'lucide-react';
 import api, { errorMessage } from '../api';
-import { USERS_SHEET, readMasterWorkbook } from '../lib/masterWorkbook';
+import { useAuth } from '../context/AuthContext';
+import { ACCOUNTS_SHEET, USERS_SHEET, readMasterWorkbook } from '../lib/masterWorkbook';
 import { rowProblems } from '../lib/userImport';
 import './MasterBulkAdd.css';
 
 const MasterWorkbookUpload = ({ categories, onClose, onDone }) => {
+  const { isSuperadmin } = useAuth();
   const fileInputRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState('');
@@ -39,7 +41,7 @@ const MasterWorkbookUpload = ({ categories, onClose, onDone }) => {
     }
     try {
       const out = await readMasterWorkbook(file, categories);
-      if (!out.sheets.length && !out.users?.rows.length) {
+      if (!out.sheets.length && !out.users?.rows.length && !out.accounts?.records.length) {
         setParsed(null);
         setError(`No sheet in “${file.name}” is named after a Master Data list `
           + `(${[...categories.map((c) => c.plural), USERS_SHEET].join(', ')}).`);
@@ -75,17 +77,34 @@ const MasterWorkbookUpload = ({ categories, onClose, onDone }) => {
     ...(userPreview ? [] : [USERS_SHEET]),
   ] : [];
 
+  // The backup made before Delete master data has every account sealed: a
+  // superadmin restores them exactly (profiles and passwords too) instead of
+  // the Users sheet.
+  const sealed = parsed?.accounts?.records?.length && parsed.accounts.seal ? parsed.accounts : null;
+  const useAccounts = Boolean(sealed && isSuperadmin);
+
   const upload = async () => {
     setUploading(true);
     setError('');
-    const out = { lists: {}, errors: [], users: null };
+    const out = { lists: {}, errors: [], users: null, accounts: false };
     try {
       if (parsed.sheets.length) {
         const res = await api.post('/masters/import', { lists: parsed.lists });
         out.lists = res.data?.lists || {};
         out.errors = res.data?.errors || [];
       }
-      if (parsed.users?.rows.length) {
+      let usersDone = false;
+      if (useAccounts) {
+        try {
+          out.users = (await api.post('/users/restore-accounts', { records: sealed.records, seal: sealed.seal })).data;
+          out.accounts = true;
+          usersDone = true;
+        } catch (err) {
+          setError(`${errorMessage(err, 'The accounts could not be restored.')}`
+            + (parsed.users?.rows.length ? ' The Users sheet is uploaded instead (assignees only).' : ''));
+        }
+      }
+      if (!usersDone && parsed.users?.rows.length) {
         try {
           out.users = (await api.post('/users/bulk', { rows: parsed.users.rows })).data;
           (out.users.skipped || []).forEach((s) => out.errors.push({
@@ -115,10 +134,16 @@ const MasterWorkbookUpload = ({ categories, onClose, onDone }) => {
     unchanged: result.users.unchanged || 0,
     skipped: result.users.skipped?.length || 0,
   };
+  // `partial`: the row was taken, but one setting (a type's abbreviation or
+  // restock threshold) could not be applied.
+  const skippedRows = (result?.errors || []).filter((e) => !e.partial).length;
+  const notApplied = (result?.errors || []).length - skippedRows;
   const finish = () => onDone(
     `Workbook uploaded: ${totals.added} value(s) added, ${totals.updated} updated`
     + (userCounts ? `; ${userCounts.added} user(s) added, ${userCounts.updated} updated` : '')
-    + (result.errors?.length ? `; ${result.errors.length} row(s) skipped.` : '.'),
+    + (skippedRows ? `; ${skippedRows} row(s) skipped` : '')
+    + (notApplied ? `; ${notApplied} setting(s) not applied — see the list` : '')
+    + '.',
   );
   const rowOf = (err) => {
     if (err.users) return parsed?.users?.rowNumbers?.[err.row] ?? err.row + 2;
@@ -158,7 +183,8 @@ const MasterWorkbookUpload = ({ categories, onClose, onDone }) => {
                 <UploadCloud size={24} className="drop-icon" />
                 <div><strong>Click to browse</strong> or drag the workbook here</div>
                 <div className="drop-hint">
-                  The .xlsx from Download all or the data export email &mdash; one sheet per list, and Users
+                  The .xlsx from Download all, the data export email, or the backup made by
+                  Delete master data &mdash; one sheet per list, and Users
                 </div>
               </div>
               <input
@@ -187,7 +213,7 @@ const MasterWorkbookUpload = ({ categories, onClose, onDone }) => {
                       <td>{existing ? s.known.toLocaleString('en-IN') : '…'}</td>
                     </tr>
                   ))}
-                  {userPreview && (
+                  {userPreview && !useAccounts && (
                     <tr>
                       <td>{USERS_SHEET}</td>
                       <td>{userPreview.count.toLocaleString('en-IN')}</td>
@@ -195,15 +221,43 @@ const MasterWorkbookUpload = ({ categories, onClose, onDone }) => {
                       <td>{userEmails ? userPreview.known.toLocaleString('en-IN') : '…'}</td>
                     </tr>
                   )}
+                  {useAccounts && (
+                    <tr>
+                      <td>{ACCOUNTS_SHEET} (sealed)</td>
+                      <td>{sealed.records.length.toLocaleString('en-IN')}</td>
+                      <td colSpan={2}>every account restored as it was &mdash; yours is left as it is</td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
+              {useAccounts && (
+                <div className="banner banner-info">
+                  This is a backup made before <strong>Delete master data</strong>. Its sealed
+                  Accounts sheet brings every user back exactly &mdash; profile, password and
+                  active/inactive &mdash; instead of the Users sheet.
+                </div>
+              )}
+              {sealed && !isSuperadmin && (
+                <div className="banner banner-warning">
+                  This file has a sealed Accounts sheet: only a superadmin can restore accounts from
+                  it. The Users sheet is uploaded instead (assignees only).
+                </div>
+              )}
               <div className="field-hint">
                 {notInFile.length > 0 && (
                   <>Not in this file, so left as they are: {notInFile.join(', ')}. </>
                 )}
                 {parsed.ignored.length > 0 && <>Sheets left out: {parsed.ignored.join(', ')}. </>}
                 Values in a list but not in the file are kept.
-                {userPreview && (
+                {parsed.lists?.type && (
+                  <>
+                    {' '}Types: Restock threshold is taken for peripheral types;
+                    {isSuperadmin
+                      ? ' Abbreviation is taken too (new IDs use it; IDs already given keep theirs).'
+                      : ' Abbreviation is not — only a superadmin can change one.'}
+                  </>
+                )}
+                {userPreview && !useAccounts && (
                   <>
                     {' '}Users are matched by Email ID: new people are added as assignees on the
                     starting password, people already on file have Email ID, Location and Date of
@@ -241,7 +295,7 @@ const MasterWorkbookUpload = ({ categories, onClose, onDone }) => {
                     ))}
                   {userCounts && (
                     <tr>
-                      <td>{USERS_SHEET}</td>
+                      <td>{result.accounts ? `${ACCOUNTS_SHEET} (sealed)` : USERS_SHEET}</td>
                       <td>{userCounts.added}</td>
                       <td>{userCounts.updated}</td>
                       <td>{userCounts.unchanged}</td>
@@ -252,15 +306,15 @@ const MasterWorkbookUpload = ({ categories, onClose, onDone }) => {
               </table>
               {result.errors?.length > 0 && (
                 <>
-                  <div className="field-hint">Rows not taken:</div>
+                  <div className="field-hint">Rows not taken, and settings not applied:</div>
                   <table className="bulk-add-table">
                     <thead><tr><th>Sheet</th><th>Row</th><th>Why</th></tr></thead>
                     <tbody>
                       {result.errors.slice(0, 50).map((err, i) => (
-                        <tr key={i} className="row-skipped">
+                        <tr key={i} className={err.partial ? 'row-partial' : 'row-skipped'}>
                           <td>{err.list}</td>
                           <td>{rowOf(err)}</td>
-                          <td>{err.reason}</td>
+                          <td>{err.partial ? `Row taken; ${err.reason}` : err.reason}</td>
                         </tr>
                       ))}
                     </tbody>
