@@ -11,13 +11,22 @@ export const AGE_BANDS = [
   { min: 5, label: '5+ yrs' },
 ];
 
-export function bandIndex(years) {
-  return Math.min(Math.max(years, 0), AGE_BANDS.length - 1);
+// The Dashboard's "by Age" chart with its toggle on: everything 3 years old
+// or more added up into one bar.
+export const COMBINE_FROM_YEARS = 3;
+export const AGE_BANDS_COMBINED = [
+  ...AGE_BANDS.filter((b) => b.min < COMBINE_FROM_YEARS),
+  { min: COMBINE_FROM_YEARS, label: `${COMBINE_FROM_YEARS}+ yrs` },
+];
+
+export function bandIndex(years, bandList = AGE_BANDS) {
+  return Math.min(Math.max(years, 0), bandList.length - 1);
 }
 
-export function ageingSummary(rows, now = new Date()) {
+// `bandList`: AGE_BANDS (a bar a year up to 5+) or AGE_BANDS_COMBINED (3+ in one).
+export function ageingSummary(rows, now = new Date(), bandList = AGE_BANDS) {
   const today = startOfToday(now);
-  const bands = AGE_BANDS.map((b) => ({ ...b, count: 0, sum: 0, pos: new Set() }));
+  const bands = bandList.map((b) => ({ ...b, count: 0, sum: 0, pos: new Set() }));
   let dated = 0;
   let undated = 0;
   let future = 0;
@@ -29,7 +38,7 @@ export function ageingSummary(rows, now = new Date()) {
     if (bought === null) { undated += 1; return; }
     if (bought > today) { future += 1; return; }
     const exact = (today - bought) / YEAR_MS;
-    const band = bands[bandIndex(ageYears(r, now))];
+    const band = bands[bandIndex(ageYears(r, now), bandList)];
     band.count += 1;
     band.sum += exact;
     const po = (r.poNo || '').trim();
@@ -66,14 +75,14 @@ function minusYears(ms, years) {
   return Date.UTC(y, m, Math.min(d.getUTCDate(), lastDay));
 }
 
-export function bandDateRange(index, now = new Date()) {
+export function bandDateRange(index, now = new Date(), bandList = AGE_BANDS) {
   const today = startOfToday(now);
-  const last = AGE_BANDS.length - 1;
+  const last = bandList.length - 1;
   const n = Math.min(Math.max(index, 0), last);
-  const to = iso(minusYears(today, AGE_BANDS[n].min));
+  const to = iso(minusYears(today, bandList[n].min));
   if (n === last) return { from: '', to };
   const DAY = 24 * 60 * 60 * 1000;
-  return { from: iso(minusYears(today, AGE_BANDS[n].min + 1) + DAY), to };
+  return { from: iso(minusYears(today, bandList[n].min + 1) + DAY), to };
 }
 
 export function formatYears(years) {

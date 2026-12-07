@@ -1,5 +1,6 @@
 import Chart from 'chart.js/auto';
 import { optionLabel } from './dashboardFilters';
+import { fiscalLabel, fiscalStartYear } from './fiscal';
 
 export const PALETTE = {
   categorical: ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948'],
@@ -113,8 +114,55 @@ function barTopLabelPlugin(I) {
   };
 }
 
-export function buildSeqBar(rows, key, limit, isDark) {
-  return seqBarConfig(countBy(rows, key, limit || 6), isDark, COMPACT_LABEL_CHARS);
+export const CLICK_HINT = 'Click to see them in the Report';
+
+/* Makes a chart's bars / points open the records behind them. `onPoint`
+   gets (index, datasetIndex or null); `canClick(index)` says whether there is
+   anything behind a point (a zero bar is not clickable). */
+function clickable(config, onPoint, canClick = () => true, { perDataset = false } = {}) {
+  if (!onPoint) return config;
+  const pick = (event, elements, chart) => {
+    if (perDataset && chart) {
+      const exact = chart.getElementsAtEventForMode(event, 'point', { intersect: true }, false)[0];
+      if (exact) return { index: exact.index, dataset: exact.datasetIndex };
+    }
+    const hit = elements[0];
+    return hit ? { index: hit.index, dataset: perDataset ? null : hit.datasetIndex } : null;
+  };
+  const options = config.options;
+  options.onClick = (event, elements, chart) => {
+    const hit = pick(event, elements, chart);
+    if (hit && canClick(hit.index)) onPoint(hit.index, hit.dataset);
+  };
+  options.onHover = (event, elements) => {
+    const target = event?.native?.target;
+    if (target) target.style.cursor = elements[0] && canClick(elements[0].index) ? 'pointer' : 'default';
+  };
+  const tooltip = options.plugins.tooltip || {};
+  const ownFooter = tooltip.callbacks?.footer;
+  options.plugins.tooltip = {
+    ...tooltip,
+    callbacks: {
+      ...(tooltip.callbacks || {}),
+      footer: (items) => [
+        ...(ownFooter ? [].concat(ownFooter(items) || []) : []),
+        ...(items[0] && canClick(items[0].dataIndex) ? [CLICK_HINT] : []),
+      ],
+    },
+  };
+  return config;
+}
+
+// A bar of a "by field" chart was clicked: onSelect(label, shownLabels) --
+// "Other" stands for every value not shown on its own.
+function clickableBars(config, data, onSelect) {
+  const shown = data.map((d) => d.label).filter((l) => l !== 'Other');
+  return clickable(config, onSelect && ((i) => onSelect(data[i].label, shown)), (i) => data[i]?.value > 0);
+}
+
+export function buildSeqBar(rows, key, limit, isDark, onSelect) {
+  const data = countBy(rows, key, limit || 6);
+  return clickableBars(seqBarConfig(data, isDark, COMPACT_LABEL_CHARS), data, onSelect);
 }
 
 const COMPACT_LABEL_CHARS = 15;
@@ -124,8 +172,9 @@ function shortLabel(label, max) {
   return max && text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
-export function buildBreakdownBar(rows, key, isDark) {
-  return seqBarConfig(countBy(rows, key), isDark);
+export function buildBreakdownBar(rows, key, isDark, onSelect) {
+  const data = countBy(rows, key);
+  return clickableBars(seqBarConfig(data, isDark), data, onSelect);
 }
 
 function seqBarConfig(data, isDark, maxLabel) {
@@ -170,12 +219,12 @@ function seqBarConfig(data, isDark, maxLabel) {
   };
 }
 
-export function buildCatBar(rows, key, isDark) {
+export function buildCatBar(rows, key, isDark, onSelect) {
   const data = countBy(rows, key, 8);
   const colors = categorical(isDark);
   const I = ink(isDark);
 
-  return {
+  return clickableBars({
     type: 'bar',
     data: {
       labels: data.map((d) => d.label),
@@ -202,7 +251,7 @@ export function buildCatBar(rows, key, isDark) {
       }),
     },
     plugins: [barTopLabelPlugin(I)],
-  };
+  }, data, onSelect);
 }
 
 export function buildAgeingBar(summary, isDark, formatYears, onBandClick) {
@@ -295,13 +344,16 @@ function stackTotalPlugin(I) {
   };
 }
 
-export function buildLifecycleTrend(trend, isDark) {
+// onSelect(year, 'new' | 'replaced' | null): the segment clicked (null: the
+// year's column, outside a segment).
+export function buildLifecycleTrend(trend, isDark, onSelect) {
   const I = ink(isDark);
   const [newHue, replacedHue] = categorical(isDark);
   const surface = isDark ? '#121826' : '#ffffff';
   const topRadius = { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 };
+  const kinds = ['new', 'replaced'];
 
-  return {
+  return clickable({
     type: 'bar',
     data: {
       labels: trend.years,
@@ -349,7 +401,8 @@ export function buildLifecycleTrend(trend, isDark) {
       }),
     },
     plugins: [stackTotalPlugin(I)],
-  };
+  }, onSelect && ((i, ds) => onSelect(trend.years[i], ds === null || ds === undefined ? null : kinds[ds])),
+  (i) => (trend.new[i] || 0) + (trend.replaced[i] || 0) > 0, { perDataset: true });
 }
 
 export function lifecycleLegend(isDark) {
@@ -368,20 +421,24 @@ function hexToRgba(hex, a) {
   return `rgba(${r},${g},${b},${a})`;
 }
 
-export function buildTrend(rows, dateKey, isDark) {
+// onSelect(year): the records whose date falls in that year. `fiscal`: by
+// financial year (April to March), labelled "FY 2023-24".
+export function buildTrend(rows, dateKey, isDark, onSelect, { fiscal = false } = {}) {
   const counts = {};
   rows.forEach((r) => {
     const d = r[dateKey];
     if (!d) return;
-    const year = String(d).slice(0, 4);
-    if (!/^\d{4}$/.test(year)) return;
-    counts[year] = (counts[year] || 0) + 1;
+    const start = fiscal ? fiscalStartYear(d) : Number(/^(\d{4})/.exec(String(d))?.[1]) || null;
+    if (start === null) return;
+    counts[start] = (counts[start] || 0) + 1;
   });
-  const years = Object.keys(counts).sort();
+  const starts = Object.keys(counts).map(Number).sort((a, b) => a - b);
+  const years = starts.map((y) => (fiscal ? fiscalLabel(y) : String(y)));
+  starts.forEach((y, i) => { counts[years[i]] = counts[y]; });
   const I = ink(isDark);
   const lineColor = isDark ? PALETTE.categoricalDark[0] : PALETTE.categorical[0];
 
-  return {
+  return clickable({
     type: 'line',
     data: {
       labels: years,
@@ -402,6 +459,8 @@ export function buildTrend(rows, dateKey, isDark) {
       responsive: true,
       maintainAspectRatio: false,
       animation: { duration: 180 },
+      // A click anywhere in a year's column picks that year (not only on the dot).
+      interaction: { mode: 'index', intersect: false },
       plugins: {
         legend: { display: false },
         tooltip: tooltipStyle(isDark),
@@ -411,7 +470,85 @@ export function buildTrend(rows, dateKey, isDark) {
         x: { ticks: { font: { size: 10 } } },
       }),
     },
-  };
+  }, onSelect && ((i) => onSelect(years[i])), (i) => (counts[years[i]] || 0) > 0);
+}
+
+// An amount in rupees, short for an axis or a bar's label: ₹ 1.25 Cr,
+// ₹ 4.5 L, ₹ 12 K, ₹ 950.
+export function shortRupees(n) {
+  const v = Number(n) || 0;
+  const trim = (x) => x.toLocaleString('en-IN', { maximumFractionDigits: x < 10 ? 2 : 1 });
+  if (Math.abs(v) >= 1e7) return `₹ ${trim(v / 1e7)} Cr`;
+  if (Math.abs(v) >= 1e5) return `₹ ${trim(v / 1e5)} L`;
+  if (Math.abs(v) >= 1e3) return `₹ ${trim(v / 1e3)} K`;
+  return `₹ ${v.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+}
+
+const fullRupees = (n) => `₹ ${(Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+
+// Total amount by financial year: `years` = [{ fy, total, count }], in order.
+// onSelect(fy): the records whose amount makes up that year's bar. `noun`:
+// what is counted, for the tooltip ("assets", "softwares").
+export function buildAmountBar(years, isDark, onSelect, { noun = 'records' } = {}) {
+  const I = ink(isDark);
+  const hue = isDark ? PALETTE.categoricalDark[2] : PALETTE.categorical[2];
+  return clickable({
+    type: 'bar',
+    data: {
+      labels: years.map((y) => y.fy),
+      datasets: [{
+        data: years.map((y) => y.total),
+        backgroundColor: hue,
+        borderRadius: { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 },
+        borderSkipped: false,
+        maxBarThickness: 38,
+      }],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 180 },
+      interaction: { mode: 'index', intersect: false },
+      layout: { padding: { top: 18 } },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          ...tooltipStyle(isDark),
+          callbacks: {
+            title: (items) => items[0].label,
+            label: (item) => ` ${fullRupees(item.raw)}`,
+            afterLabel: (item) => {
+              const n = years[item.dataIndex]?.count || 0;
+              return ` ${n.toLocaleString('en-IN')} ${n === 1 ? noun.replace(/s$/, '') : noun}`;
+            },
+          },
+        },
+      },
+      scales: baseScales(isDark, {
+        y: {
+          beginAtZero: true,
+          grid: { color: I.grid, drawTicks: false },
+          ticks: { font: { size: 9.5 }, precision: 0, callback: (v) => shortRupees(v) },
+        },
+        x: { ticks: { font: { size: 10 } } },
+      }),
+    },
+    plugins: [{
+      id: 'amountTopLabel',
+      afterDatasetsDraw(chart) {
+        const { ctx } = chart;
+        ctx.save();
+        ctx.font = "600 10px 'Inter', system-ui, sans-serif";
+        ctx.fillStyle = I.primary;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        chart.getDatasetMeta(0).data.forEach((bar, i) => {
+          ctx.fillText(shortRupees(chart.data.datasets[0].data[i]), bar.x, bar.y - 3);
+        });
+        ctx.restore();
+      },
+    }],
+  }, onSelect && ((i) => onSelect(years[i].fy)), (i) => (years[i]?.count || 0) > 0);
 }
 
 export function statusColor(status, statusOptions, isDark) {

@@ -76,6 +76,7 @@ FIELD_LABELS = {
     "insuranceEnd": "Insurance Expiry",
     "assignedDate": "Assigned Date",
     "comments": "Comments",
+    "misc": "Miscellaneous",
     "availability": "Availability",
     "version": "Version",
     "quantity": "Quantity",
@@ -104,6 +105,8 @@ SOFTWARE_LABELS = {
 def field_label(key: str, register: Optional[Register] = None) -> str:
     if register is registers.SOFTWARES and key in SOFTWARE_LABELS:
         return SOFTWARE_LABELS[key]
+    if register is ASSETS and key in ASSET_LABELS:
+        return ASSET_LABELS[key]
     return FIELD_LABELS.get(key, key)
 
 ASSET_KEYS = [
@@ -112,22 +115,26 @@ ASSET_KEYS = [
     "user", "email", "department",
     "location", "site", "floor",
     "company", "poNo", "dop", "warrantyEnd", "insuranceEnd", "assignedDate",
-    "comments",
+    "vendor", "price",
+    "comments", "misc",
 ]
+
+# Assets only (not peripherals): what the field is called there.
+ASSET_LABELS = {"price": "Price"}
 
 SERVER_ASSIGNED_KEYS = {
     "assetId", "availability", "serviceTag", "previousStatus", "site",
 }
 
-NOT_ON_PERIPHERALS = {"user", "email", "windowsKey"}
+NOT_ON_PERIPHERALS = {"user", "email", "windowsKey", "vendor", "price"}
 
 SOFTWARE_KEYS = [
     "assetTag", "version", "status", "srl", "quantity", "poNo",
-    "startDate", "warrantyEnd", "price", "vendor", "comments",
+    "startDate", "warrantyEnd", "price", "vendor", "comments", "misc",
 ]
 SOFTWARE_ONLY_KEYS = ["version", "quantity", "price", "vendor", "startDate"]
 
-ALL_FIELD_KEYS = ASSET_KEYS + SOFTWARE_ONLY_KEYS
+ALL_FIELD_KEYS = list(dict.fromkeys(ASSET_KEYS + SOFTWARE_ONLY_KEYS))
 
 
 def fields_for(register: Register = ASSETS) -> list[str]:
@@ -162,6 +169,7 @@ _KEY_TO_ATTR = {
     "insuranceEnd": "insurance_end",
     "assignedDate": "assigned_date",
     "comments": "comments",
+    "misc": "misc",
     "previousStatus": "previous_status",
     "version": "version",
     "quantity": "quantity",
@@ -455,6 +463,17 @@ def validate_asset_fields(
         win_error = windows_key_error(data, register)
         if win_error:
             errors.append(win_error)
+        # Price: an amount, like a software's; Vendor Name: from the Vendors
+        # list (a new one is added to it), so no longer than a list value.
+        if "price" in data and not _blank(data.get("price")) and not secret_serials.is_mask(data.get("price")):
+            if clean_price(data["price"]) is None or len(str(data["price"]).strip()) > PRICE_MAX:
+                errors.append(f"{field_label('price', register)} must be an amount, like 45000 or 45000.50")
+        if "vendor" in data and len(str(data.get("vendor") or "").strip()) > MASTER_NAME_MAX:
+            errors.append(f"{field_label('vendor', register)} can be at most {MASTER_NAME_MAX} characters")
+
+    # Miscellaneous: free text, at most what the column holds.
+    if "misc" in data and len(str(data.get("misc") or "").strip()) > COMMENTS_MAX_LENGTH:
+        errors.append(f"{field_label('misc', register)} can be at most {COMMENTS_MAX_LENGTH} characters")
 
     errors.extend(id_format_errors(data, register, current))
     return errors
@@ -484,6 +503,48 @@ PRICE_MAX = 50
 def clean_price(value: Any) -> Optional[str]:
     text = re.sub(r"[\s,₹$€£]|(?i:rs\.?|inr)", "", str(value or ""))
     return text if text and _PRICE_RE.match(text) else None
+
+
+def fiscal_year_of(iso: Any) -> Optional[str]:
+    """'FY 2024-25' for a date from 1 April 2024 to 31 March 2025 (as the
+    Dashboard's lib/fiscal.js)."""
+    m = re.match(r"^(\d{4})-(\d{2})-\d{2}$", str(iso or "").strip())
+    if not m:
+        return None
+    start = int(m.group(1)) if int(m.group(2)) >= 4 else int(m.group(1)) - 1
+    return f"FY {start}-{(start + 1) % 100:02d}"
+
+
+def price_totals_by_fiscal_year(db: Session, ids: list[str]) -> dict[str, Any]:
+    """Assets' prices added up by financial year of purchase (DOP). Assets
+    without a price are left out; those with a price but no purchase date
+    are counted apart (`undated`)."""
+    years: dict[str, dict[str, Any]] = {}
+    undated = {"total": 0.0, "count": 0}
+    unpriced = 0
+    for start in range(0, len(ids), 900):  # (SQLite's parameter limit)
+        rows = db.execute(
+            select(Asset.id, Asset.dop, Asset.price).where(Asset.id.in_(ids[start:start + 900]))
+        ).all()
+        for pk, dop, price in rows:
+            amount = clean_price(price)
+            if amount is None:
+                unpriced += 1
+                continue
+            fy = fiscal_year_of(dop)
+            if fy is None:
+                undated["total"] += float(amount)
+                undated["count"] += 1
+                continue
+            year = years.setdefault(fy, {"fy": fy, "total": 0.0, "ids": []})
+            year["total"] += float(amount)
+            year["ids"].append(pk)
+    out = sorted(years.values(), key=lambda y: y["fy"])
+    for y in out:
+        y["total"] = round(y["total"], 2)
+        y["count"] = len(y["ids"])
+    undated["total"] = round(undated["total"], 2)
+    return {"years": out, "undated": undated, "unpriced": unpriced}
 
 
 def software_format_errors(data: dict[str, Any]) -> list[str]:
@@ -1127,6 +1188,16 @@ def _ist_day_filters(column, date_from: str = "", date_to: str = "") -> list[Any
     return out
 
 
+def _searchable(value_col, register_col, field_col):
+    """A change's old / new value for a search box -- nothing for a hidden
+    field (a software serial, an asset's Windows key or price), so a search
+    cannot find a record by its hidden value."""
+    from sqlalchemy import and_, case
+    hidden = or_(*(and_(register_col == reg_key, field_col.in_(list(fields)))
+                   for reg_key, fields in secret_serials.SECRETS.items()))
+    return case((hidden, literal(None)), else_=value_col)
+
+
 def _activity_filters(feed, *, query="", actor="", category="", action="",
                       outcome="", date_from="", date_to="") -> list[Any]:
     filters: list[Any] = []
@@ -1146,7 +1217,8 @@ def _activity_filters(feed, *, query="", actor="", category="", action="",
         from app import search
         filters.append(search.sql_match_any(
             (feed.c.actor, feed.c.summary, feed.c.target, feed.c.action, feed.c.field,
-             feed.c.old_value, feed.c.new_value), query))
+             _searchable(feed.c.old_value, feed.c.category, feed.c.field),
+             _searchable(feed.c.new_value, feed.c.category, feed.c.field)), query))
 
     return filters
 
@@ -1291,7 +1363,8 @@ def _history_search_columns(model) -> dict[str, list]:
         "model": [model.model],
         "srl": [model.srl],
         "status": [model.status],
-        "value": [AssetEvent.old_value, AssetEvent.new_value],
+        "value": [_searchable(AssetEvent.old_value, AssetEvent.register, AssetEvent.field),
+                  _searchable(AssetEvent.new_value, AssetEvent.register, AssetEvent.field)],
         "actor": [AssetEvent.actor],
     }
 
@@ -1310,12 +1383,16 @@ def _history_filters(
     search_in: str = "",
     types: Any = None,
     statuses: Any = None,
+    hide_price: bool = False,
 ) -> list[Any]:
     model = register.model
     filters: list[Any] = [
         AssetEvent.register == register.key,
         or_(model.id.is_(None), model.verification == VERIFIED),
     ]
+    # An asset's price: its changes are left out for anyone not given access.
+    if hide_price and register is ASSETS:
+        filters.append(or_(AssetEvent.field.is_(None), AssetEvent.field != secret_serials.PRICE_FIELD))
 
     actions = _as_list(action)
     if actions:
@@ -1336,11 +1413,18 @@ def _history_filters(
     # Whole words, as every search box (app/search.py).
     from app import search
     if query and search_in:
-        filters.append(search.sql_match_any(_history_search_columns(model)[search_in], query))
+        columns = _history_search_columns(model)[search_in]
+        if search_in == "srl" and register is registers.SOFTWARES:
+            columns = [literal(None)]  # a software's serial is hidden: not searched
+        filters.append(search.sql_match_any(columns, query))
     elif query:
         filters.append(search.sql_match_any(
-            (AssetEvent.asset_number, AssetEvent.old_value, AssetEvent.new_value, AssetEvent.actor,
-             AssetEvent.field, model.asset_id, model.asset_tag, model.model, model.srl, model.type),
+            (AssetEvent.asset_number,
+             _searchable(AssetEvent.old_value, AssetEvent.register, AssetEvent.field),
+             _searchable(AssetEvent.new_value, AssetEvent.register, AssetEvent.field),
+             AssetEvent.actor, AssetEvent.field, model.asset_id, model.asset_tag, model.model,
+             # (a software's serial is hidden: not searched)
+             *([] if register is registers.SOFTWARES else [model.srl]), model.type),
             query))
 
     return filters
@@ -1364,10 +1448,12 @@ def list_history_by_asset(
     min_changes: int = 0,
     cap: int = 500,
     pks: Optional[list[str]] = None,
+    hide_price: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     model = register.model
     filters = _history_filters(query, action, actor, field, date_from, date_to, register,
-                               search_in=search_in, types=types, statuses=statuses)
+                               search_in=search_in, types=types, statuses=statuses,
+                               hide_price=hide_price)
     if pks is not None:
         filters.append(AssetEvent.asset_pk.in_(pks))
     capped = max(1, min(limit, cap))
@@ -2480,9 +2566,9 @@ def bulk_import_assets(
 
 
 def _spec_registers(spec: MasterSpec) -> tuple[Register, ...]:
-    if spec.classification is None:
+    if spec.register_key is None:
         return registers.ALL
-    return (registers.BY_KEY[spec.classification],)
+    return (registers.BY_KEY[spec.register_key],)
 
 
 def _master_names(db: Session, spec: MasterSpec) -> list[str]:
@@ -2786,7 +2872,7 @@ def sync_masters_from_rows(
         next_order = _next_sort_order(db, spec)
         shared_seeds = {n.lower() for n in SHARED_TYPE_SEEDS}
         for value in values:
-            if value.lower() in known:
+            if value.lower() in known or len(value) > MASTER_NAME_MAX:  # (too long for a list value)
                 continue
             known.add(value.lower())
             extra = {}
@@ -2817,7 +2903,7 @@ def seed_masters(db: Session) -> None:
                     for value in db.execute(select(column).distinct()).scalars().all()
                     if not _blank(value)]
             if rows:
-                sync_masters_from_rows(db, rows, reg if spec.classification else None)
+                sync_masters_from_rows(db, rows, reg if spec.register_key else None)
                 db.flush()
     if empty:
         db.commit()
@@ -3762,9 +3848,12 @@ def asset_to_dict(asset, links=None, linked_to=None, shared=None,  # noqa: C901
         d["srl"] = secret_serials.shown(asset, reveal=reveal_serial)
         d["srlMasked"] = bool(asset.srl) and not reveal_serial
     elif registers.of(asset) is ASSETS:
-        # An asset's Windows activation key is a secret the same way.
+        # An asset's Windows activation key is a secret the same way -- and
+        # its price, seen only by the users given access (or the backup).
         d["windowsKey"] = secret_serials.shown(asset, reveal=reveal_serial, field="windowsKey")
         d["windowsKeyMasked"] = bool(asset.windows_key) and not reveal_serial
+        d["price"] = secret_serials.shown(asset, reveal=reveal_serial, field="price")
+        d["priceMasked"] = bool(getattr(asset, "price", None)) and not reveal_serial
         refs = [peripheral_ref(p) for p in (links or [])]
         d["linkedPeripherals"] = refs
         d["linkedPeripheralsText"] = ", ".join(r["label"] for r in refs if r["label"])

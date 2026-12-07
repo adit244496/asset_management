@@ -88,16 +88,31 @@ def get_access(current_user):
 @token_required
 @require_superadmin
 def save_access(current_user):
-    """Which profiles may reveal software serial numbers (the eye button)."""
+    """Which profiles may reveal the hidden keys (softwareSerialRoles), and
+    which user accounts may see asset prices (assetPriceUserIds). Either or both."""
     data = request.get_json(silent=True) or {}
     wanted = data.get("softwareSerialRoles")
-    if not isinstance(wanted, list):
+    price_ids = data.get("assetPriceUserIds")
+    if wanted is None and price_ids is None:
+        return jsonify({"detail": "Send softwareSerialRoles and/or assetPriceUserIds."}), 422
+    if wanted is not None and not isinstance(wanted, list):
         return jsonify({"detail": "softwareSerialRoles must be a list of profiles."}), 422
+    if price_ids is not None and not isinstance(price_ids, list):
+        return jsonify({"detail": "assetPriceUserIds must be a list of user ids."}), 422
     with get_db() as db:
-        before = secret_serials.reveal_roles(db)
-        kept, problem = secret_serials.set_reveal_roles(db, wanted, current_user.username)
-        if problem:
-            return jsonify({"detail": problem}), 422
-        activity.note(summary="Software serial numbers can now be revealed by: " + ", ".join(kept)
-                              + ("" if kept != before else " (no change)"))
+        notes = []
+        if wanted is not None:
+            before = secret_serials.reveal_roles(db)
+            kept, problem = secret_serials.set_reveal_roles(db, wanted, current_user.username)
+            if problem:
+                return jsonify({"detail": problem}), 422
+            notes.append("Hidden keys can now be revealed by: " + ", ".join(kept)
+                         + ("" if kept != before else " (no change)"))
+        if price_ids is not None:
+            names, problem = secret_serials.set_price_users(db, price_ids, current_user.username)
+            if problem:
+                return jsonify({"detail": problem}), 422
+            notes.append("Asset prices can now be seen by: superadmins"
+                         + (", " + ", ".join(names) if names else " only"))
+        activity.note(summary="; ".join(notes)[:400])
         return jsonify(secret_serials.settings_dict(db))

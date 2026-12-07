@@ -309,6 +309,7 @@ def _full(db: Session, item) -> dict:
                "seats": d.get("quantity"), "poNumber": d.get("poNo"),
                "renewalDate": d.get("warrantyEnd"), "price": d.get("price"),
                "vendorName": d.get("vendor"), "comment": _clip(d.get("comments")),
+               "miscellaneous": _clip(d.get("misc")),
                "isDeleted": d.get("isDeleted"), "updatedBy": d.get("updatedBy"),
                "updatedAt": d.get("updatedAt")}
         return {k: v for k, v in out.items() if v not in (None, "", False)}
@@ -320,10 +321,10 @@ def _full(db: Session, item) -> dict:
     keep = ["register", "assetId", "sapId", "srl", "type", "assetTag", "model", "make",
             "description", "status", "availability", "user", "email", "department",
             "location", "site", "floor", "company", "poNo", "dop", "warrantyEnd", "insuranceEnd", "assignedDate",
-            "comments", "linkedPeripheralsText", "linkedAssetText", "isDeleted",
+            "comments", "misc", "linkedPeripheralsText", "linkedAssetText", "isDeleted",
             "previousStatus", "updatedBy", "updatedAt"]
     out = {k: d.get(k) for k in keep if d.get(k) not in (None, "")}
-    for k in ("description", "comments"):
+    for k in ("description", "comments", "misc"):
         if k in out:
             out[k] = _clip(out[k])
     return out

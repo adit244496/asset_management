@@ -433,6 +433,26 @@ GUIDE = [
         ],
     },
     {
+        "id": "asset-price-access",
+        "title": "Choose who can see asset prices",
+        "roles": (SA,),
+        "route": "/report",
+        "keywords": "asset price vendor hidden masked xxxx who can see access download cost finance",
+        "steps": [
+            "An asset has a Vendor Name (picked from the Vendors list in Master Data) and a Price. "
+            "Only the people given access (and superadmins) see the Price field -- in the Report, "
+            "its download, Edit, the record page and History. Everyone else can still enter a "
+            "price on a new asset (Data Entry, Bulk Upload), but once saved it is hidden from them "
+            "and they cannot change or remove it.",
+            "Open your account menu > Admin controls > Asset prices, search a person by name or "
+            "username and pick them -- they join the box below (x removes one) -- then click Save "
+            "who can see prices.",
+            "Even for those people a price shows as XXXX until they click the eye button beside it; "
+            "their Report download (CSV / Excel) carries the real prices. Each look and each "
+            "download is recorded in the Activity Log.",
+        ],
+    },
+    {
         "id": "delete-master-data",
         "title": "Delete all master data, and put it back",
         "roles": (SA,),

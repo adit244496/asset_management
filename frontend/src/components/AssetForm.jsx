@@ -4,8 +4,10 @@ import { useAssets } from '../context/AssetsContext';
 import { useAuth } from '../context/AuthContext';
 import { isInStock, isInUse, usageOptions } from '../lib/inventory';
 import { ASSET, PERIPHERAL, SOFTWARE } from '../lib/registers';
-import { SERIAL_MASK, isSerialMask, revealSerial, useSerialAccess } from '../lib/serialAccess';
-import { WINDOWS_KEY_LENGTH, columnsFor, groupsFor } from '../lib/schema';
+import {
+  SERIAL_MASK, isSerialMask, revealSerial, usePriceAccess, useSerialAccess,
+} from '../lib/serialAccess';
+import { WINDOWS_KEY_LENGTH, columnsFor, entryColumnsFor, groupsFor } from '../lib/schema';
 import AssignedUserField from './AssignedUserField';
 import BarcodeInput from './BarcodeInput';
 import DateInput from './DateInput';
@@ -22,10 +24,14 @@ const AssetForm = ({
   // Leave out the values the system works out itself (Asset ID, Site,
   // Availability, Linked To); an asset's Link Peripherals stays (it is editable).
   hideGenerated = false,
+  // Data Entry (a new record): every field, an asset's Price included for
+  // people not given access to prices -- they may enter one, not see it later.
+  entering = false,
 }) => {
   const { formOptionsFor, register: current } = useAssets();
   const reg = register || current;
   const canRevealSerial = useSerialAccess();
+  const canSeePrice = usePriceAccess();
   const { canEdit } = useAuth();
   // The serial number the record had when this form opened (XXXX for a
   // hidden software key). Emptying the box removes it -- with a warning here,
@@ -39,14 +45,15 @@ const AssetForm = ({
     try {
       onChange(field, await revealSerial(values.id, field));
     } catch (err) {
-      setRevealError(errorMessage(err, field === 'srl' ? 'Could not show the serial number.'
-        : 'Could not show the Windows activation key.'));
+      setRevealError(errorMessage(err, {
+        srl: 'Could not show the serial number.', price: 'Could not show the price.',
+      }[field] || 'Could not show the Windows activation key.'));
     } finally {
       setRevealing(false);
     }
   };
   const showSavedSerial = () => showSavedSecret('srl');
-  const allColumns = columnsFor(reg).filter((c) => !hideGenerated || !c.generated
+  const allColumns = (entering ? entryColumnsFor(reg) : columnsFor(reg)).filter((c) => !hideGenerated || !c.generated
     || (c.key === 'linkedPeripheralsText' && onLinkChange));
   const picked = onlyFields
     ? onlyFields.map((key) => allColumns.find((c) => c.key === key)).filter(Boolean)
@@ -152,55 +159,59 @@ const AssetForm = ({
       const typedPrefix = sold && /^\s*sold(\s+to\b|\s*[-:])/i.test(String(value));
       return (
         <>
-          <AssignedUserField
-            id={id}
-            value={value}
-            email={values.email}
-            location={values.location}
-            invalid={invalid}
-            onChange={(v) => onChange(col.key, v)}
-            onEmailChange={(v) => onChange('email', v)}
-            onLocationChange={(v) => onChange('location', v)}
-            floor={values.floor}
-            onFloorChange={(v) => onChange('floor', v)}
-          />
-          {sold && (
-            <p className="field-hint">
-              Sold — enter the buyer’s name only; the status already says it was sold
-              {typedPrefix ? <> (“SOLD TO” will be dropped when you save)</> : null}.
-            </p>
-          )}
+        <AssignedUserField
+          id={id}
+          value={value}
+          email={values.email}
+          location={values.location}
+          invalid={invalid}
+          onChange={(v) => onChange(col.key, v)}
+          onEmailChange={(v) => onChange('email', v)}
+          onLocationChange={(v) => onChange('location', v)}
+          floor={values.floor}
+          onFloorChange={(v) => onChange('floor', v)}
+        />
+        {sold && (
+          <p className="field-hint">
+            Sold — enter the buyer’s name only; the status already says it was sold
+            {typedPrefix ? <> (“SOLD TO” will be dropped when you save)</> : null}.
+          </p>
+        )}
         </>
       );
     }
 
-    if (col.key === 'windowsKey') {
-      // An asset's Windows activation key: hidden like the serial number --
-      // a saved key comes masked (XXXX), the box starts empty and, untouched,
-      // keeps it. Plain text, saved as typed.
+    if (col.key === 'windowsKey' || (col.key === 'price' && reg === ASSET)) {
+      // An asset's Windows activation key and price: hidden like the serial
+      // number -- a saved one comes masked (XXXX), the box starts empty and,
+      // untouched, keeps it. Typing replaces it. (The price box is only in the
+      // form of the users given access to prices -- lib/schema.js.)
+      const isPrice = col.key === 'price';
       const hiddenKey = isSerialMask(value);
+      const mayShow = isPrice ? canSeePrice : canRevealSerial;
       return (
         <>
           <input
             id={id}
-            className={`field-input serial-mono${invalid ? ' has-error' : ''}`}
+            className={`field-input${isPrice ? '' : ' serial-mono'}${invalid ? ' has-error' : ''}`}
             type="text"
+            inputMode={isPrice ? 'decimal' : undefined}
             autoComplete="off"
             spellCheck={false}
-            maxLength={WINDOWS_KEY_LENGTH}
+            maxLength={isPrice ? 50 : WINDOWS_KEY_LENGTH}
             value={hiddenKey ? '' : value}
             placeholder={hiddenKey ? `Saved and hidden (${SERIAL_MASK}) — leave empty to keep it`
-              : 'Windows activation key'}
+              : (isPrice ? 'e.g. 45000' : 'Windows activation key')}
             onChange={(e) => onChange(col.key, e.target.value)}
           />
           {hiddenKey ? (
             <p className="field-hint">
-              The saved key is hidden. Type a new one only to replace it.
-              {canRevealSerial && values.id && (
+              The saved {isPrice ? 'price' : 'key'} is hidden. Type a new one only to replace it.
+              {mayShow && values.id && (
                 <>
                   {' '}
                   <button type="button" className="link-btn" disabled={revealing}
-                    onClick={() => showSavedSecret('windowsKey')}>
+                    onClick={() => showSavedSecret(col.key)}>
                     {revealing ? 'Loading…' : 'Show it here'}
                   </button>
                 </>
@@ -216,7 +227,13 @@ const AssetForm = ({
               {revealError && <span className="field-error-inline"> {revealError}</span>}
             </p>
           ) : (
-            <p className="field-hint">25 letters or digits in five groups of five, with hyphens (29 characters).</p>
+            <p className="field-hint">
+              {isPrice
+                ? (canSeePrice
+                  ? 'The purchase price, like 45000 or 45000.50. Only the people given access see this field — kept hidden (XXXX) once saved, with an eye button.'
+                  : 'The purchase price, like 45000 or 45000.50. Once saved it is hidden from you — only the people given access to prices can see or change it.')
+                : 'As written on the licence — any text. Kept hidden (XXXX) once saved.'}
+            </p>
           )}
         </>
       );
@@ -304,7 +321,8 @@ const AssetForm = ({
         <textarea
           id={id}
           className={`field-input${invalid ? ' has-error' : ''}`}
-          rows={2}
+          rows={col.pair ? 3 : 2}
+          maxLength={col.maxLength}
           value={value}
           onChange={(e) => onChange(col.key, e.target.value)}
         />
@@ -321,7 +339,7 @@ const AssetForm = ({
             id={id}
             className="field-input"
             value={stock ? '' : value}
-            onChange={() => { }}
+            onChange={() => {}}
             disabled
             placeholder={stock ? 'None — it is in stock' : 'Only while In Use'}
           />
@@ -360,7 +378,7 @@ const AssetForm = ({
 
   const renderField = (col) => (
     <div
-      className={`field${col.type === 'textarea' || col.wide ? ' field-wide' : ''}`}
+      className={`field${(col.type === 'textarea' && !col.pair) || col.wide ? ' field-wide' : ''}`}
       key={col.key}
     >
       <label htmlFor={`${idPrefix}_${col.key}`}>

@@ -109,6 +109,12 @@ class RegisterItemBase(Base):
 
     assigned_date: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
+    # Miscellaneous: free text beside Comments (every register). Sorted after
+    # every other column: startup adds it at the end of an existing table, and
+    # a different column order would make ensure_register_column_order
+    # rebuild the table.
+    misc: Mapped[str | None] = mapped_column(String(2000), nullable=True, sort_order=2000)
+
 
 class Asset(RegisterItemBase):
     __tablename__ = "assets"
@@ -119,6 +125,11 @@ class Asset(RegisterItemBase):
     # ensure_register_column_order rebuild the table. (Was VARCHAR(29);
     # startup widens an existing column -- main.widen_windows_key.)
     windows_key: Mapped[str | None] = mapped_column(String(255), nullable=True, sort_order=1001)
+    # Vendor name, and the purchase price -- a secret like the Windows key:
+    # shown masked except to the users given access under Admin controls
+    # (app/secret_serials.py). Sorted last; startup adds them to an existing table.
+    vendor: Mapped[str | None] = mapped_column(String(255), nullable=True, sort_order=1002)
+    price: Mapped[str | None] = mapped_column(String(50), nullable=True, sort_order=1003)
 
 
 class Peripheral(RegisterItemBase):
@@ -304,6 +315,9 @@ class AccessSettings(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
     software_serial_roles: Mapped[str] = mapped_column(String(100), nullable=False, default="superadmin")
+    # The user accounts (comma-separated ids) that may see asset prices -- the
+    # eye button and their Report download. A superadmin always may.
+    asset_price_user_ids: Mapped[str | None] = mapped_column(String(4000), nullable=True)
     updated_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
@@ -366,6 +380,11 @@ class Location(MasterBase):
 
 class Floor(MasterBase):
     __tablename__ = "floors"
+
+
+class Vendor(MasterBase):
+    # The Vendor Name of an asset (app.masters: assets only).
+    __tablename__ = "vendors"
 
 
 class Make(MasterBase):

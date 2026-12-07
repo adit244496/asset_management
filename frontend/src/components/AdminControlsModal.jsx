@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Bot, CheckCircle2, EyeOff, KeyRound, PlugZap, ShieldCheck, Trash2, X, XCircle,
+  Bot, CheckCircle2, EyeOff, IndianRupee, KeyRound, PlugZap, ShieldCheck, Trash2, X, XCircle,
 } from 'lucide-react';
 import api, { errorMessage } from '../api';
 import { formatDateTime } from '../lib/dates';
@@ -43,24 +43,64 @@ const AdminControlsModal = ({ onClose }) => {
   const [savingAccess, setSavingAccess] = useState(false);
   const [accessNote, setAccessNote] = useState(null);
   const accessDirtyRef = useRef(false);
+  // Who may see asset prices: chosen user accounts (a superadmin always may).
+  const [priceDraft, setPriceDraft] = useState([]);
+  const [priceFilter, setPriceFilter] = useState('');
+  const [savingPrice, setSavingPrice] = useState(false);
+  const [priceNote, setPriceNote] = useState(null);
   const showAccess = useCallback((data) => {
     setAccess(data);
     setAccessDraft(data.softwareSerialRoles || []);
+    setPriceDraft((data.assetPriceUsers || []).map((u) => u.id));
   }, []);
-  const accessDirty = Boolean(access)
-    && [...accessDraft].sort().join() !== [...(access.softwareSerialRoles || [])].sort().join();
+  const savedPriceIds = (access?.assetPriceUsers || []).map((u) => u.id);
+  const priceDirty = Boolean(access) && [...priceDraft].sort().join() !== [...savedPriceIds].sort().join();
+  const accessDirty = (Boolean(access)
+    && [...accessDraft].sort().join() !== [...(access.softwareSerialRoles || [])].sort().join()) || priceDirty;
   useEffect(() => { accessDirtyRef.current = accessDirty; }, [accessDirty]);
+  const togglePriceUser = (id) => setPriceDraft((list) => (
+    list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
+  // Search a person, pick them, and they join the box below (removed with ×).
+  const priceChoices = access?.assetPriceChoices || [];
+  const priceChosen = priceDraft.map((id) => priceChoices.find((u) => u.id === id)).filter(Boolean);
+  const priceTyped = priceFilter.trim().toLowerCase();
+  const priceMatches = priceTyped
+    ? priceChoices
+      .filter((u) => !priceDraft.includes(u.id)
+        && `${u.fullName} ${u.username}`.toLowerCase().includes(priceTyped))
+      .slice(0, 8)
+    : [];
+  const addPriceUser = (id) => {
+    setPriceDraft((list) => (list.includes(id) ? list : [...list, id]));
+    setPriceFilter('');
+    setPriceNote(null);
+  };
+  const savePriceUsers = async () => {
+    setSavingPrice(true);
+    setPriceNote(null);
+    try {
+      const res = await api.put('/admin/access', { assetPriceUserIds: priceDraft });
+      const unsavedRoles = accessDraft;  // the hidden-key profiles are saved on their own button
+      showAccess(res.data);
+      setAccessDraft(unsavedRoles);
+      setPriceNote({ ok: true, text: 'Saved. It applies straight away.' });
+    } catch (err) {
+      setPriceNote({ ok: false, text: errorMessage(err, 'Could not save.') });
+    } finally {
+      setSavingPrice(false);
+    }
+  };
 
   useEffect(() => {
     let live = true;
-    api.get('/admin/access').then((res) => { if (live) showAccess(res.data); }).catch(() => { });
+    api.get('/admin/access').then((res) => { if (live) showAccess(res.data); }).catch(() => {  });
     return () => { live = false; };
   }, [showAccess]);
 
   useLiveEvent(TOPIC.settings, () => {
     api.get('/admin/access')
       .then((res) => { if (accessDirtyRef.current) setAccess(res.data); else showAccess(res.data); })
-      .catch(() => { });
+      .catch(() => {  });
   });
 
   const toggleRole = (role) => setAccessDraft((list) => (
@@ -71,7 +111,9 @@ const AdminControlsModal = ({ onClose }) => {
     setAccessNote(null);
     try {
       const res = await api.put('/admin/access', { softwareSerialRoles: accessDraft });
+      const unsavedPrice = priceDraft;  // the price list is saved on its own button
       showAccess(res.data);
+      setPriceDraft(unsavedPrice);
       setAccessNote({ ok: true, text: 'Saved. It applies straight away for everyone.' });
     } catch (err) {
       setAccessNote({ ok: false, text: errorMessage(err, 'Could not save.') });
@@ -111,7 +153,7 @@ const AdminControlsModal = ({ onClose }) => {
         if (untouched) show(res.data);
         else setSaved(res.data);
       })
-      .catch(() => { });
+      .catch(() => {  });
   });
 
   if (!saved || !draft) {
@@ -360,12 +402,93 @@ const AdminControlsModal = ({ onClose }) => {
               </div>
               <div className="admin-test-row">
                 <button type="button" className="btn-secondary" onClick={saveAccess}
-                  disabled={savingAccess || !accessDirty}>
+                  disabled={savingAccess || [...accessDraft].sort().join() === [...(access.softwareSerialRoles || [])].sort().join()}>
                   {savingAccess ? 'Saving…' : 'Save who can see them'}
                 </button>
                 {accessNote && (
                   <span className={`admin-test ${accessNote.ok ? 'is-ok' : 'is-bad'}`} role="status">
                     {accessNote.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />} {accessNote.text}
+                  </span>
+                )}
+              </div>
+            </section>
+          )}
+
+          {access && (
+            <section className="admin-card admin-access admin-price-access">
+              <h3><IndianRupee size={15} /> Asset prices</h3>
+              <p className="admin-muted">
+                Only the people added here (and superadmins) see an asset&rsquo;s Price — in the
+                Report, its download, Edit and record pages. Everyone else can still enter a price on a
+                new asset (Data Entry, Bulk Upload) but cannot see or change it afterwards. Even for
+                the people added it shows as {access.mask || 'XXXX'} until they click the eye button;
+                each use is recorded in the Activity Log.
+              </p>
+              <div className="admin-price-search">
+                <input
+                  type="search"
+                  className="field-input admin-price-filter"
+                  placeholder="Search a person by name or username…"
+                  value={priceFilter}
+                  disabled={savingPrice}
+                  onChange={(e) => setPriceFilter(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && priceMatches.length) {
+                      e.preventDefault();
+                      addPriceUser(priceMatches[0].id);
+                    }
+                  }}
+                  aria-label="Search a person to give access to asset prices"
+                />
+                {priceFilter.trim() && (
+                  <ul className="admin-price-results" role="listbox" aria-label="Matching people">
+                    {priceMatches.map((u) => (
+                      <li key={u.id}>
+                        <button type="button" className="admin-price-result" role="option" aria-selected="false"
+                          onClick={() => addPriceUser(u.id)}>
+                          <span className="admin-price-name">{u.fullName || u.username}</span>
+                          <span className="admin-muted"> {u.username} · {u.role}{u.isActive ? '' : ' · inactive'}</span>
+                          <span className="admin-price-add">Add</span>
+                        </button>
+                      </li>
+                    ))}
+                    {!priceMatches.length && (
+                      <li className="admin-muted admin-price-none">
+                        {(access.assetPriceChoices || []).length
+                          ? 'Nobody else matches.' : 'No other sign-in accounts yet.'}
+                      </li>
+                    )}
+                  </ul>
+                )}
+              </div>
+              <div className="admin-price-chosen" aria-label="People who can see asset prices">
+                <div className="admin-price-chosen-head">Can see asset prices ({priceDraft.length})</div>
+                {priceChosen.length ? (
+                  <div className="admin-price-chips">
+                    {priceChosen.map((u) => (
+                      <span key={u.id} className="admin-price-chip">
+                        <span className="admin-price-name">{u.fullName || u.username}</span>
+                        <span className="admin-muted"> {u.username}</span>
+                        <button type="button" className="admin-price-remove" disabled={savingPrice}
+                          onClick={() => togglePriceUser(u.id)}
+                          aria-label={`Remove ${u.fullName || u.username}`} title="Remove">
+                          <X size={13} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="admin-muted">Nobody yet — only superadmins can see prices.</p>
+                )}
+              </div>
+              <div className="admin-test-row">
+                <button type="button" className="btn-secondary" onClick={savePriceUsers}
+                  disabled={savingPrice || !priceDirty}>
+                  {savingPrice ? 'Saving…' : `Save who can see prices (${priceDraft.length})`}
+                </button>
+                {priceNote && (
+                  <span className={`admin-test ${priceNote.ok ? 'is-ok' : 'is-bad'}`} role="status">
+                    {priceNote.ok ? <CheckCircle2 size={14} /> : <XCircle size={14} />} {priceNote.text}
                   </span>
                 )}
               </div>

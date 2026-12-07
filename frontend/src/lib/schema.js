@@ -27,7 +27,7 @@ export const COLUMNS = [
 
   { key: 'assetId', label: 'Asset ID', type: 'text', group: 'identification', required: false, filterType: 'text', width: 110, generated: true, headerAliases: ['asset id', 'assetid', 'amb id', 'peripheral id', 'peripheralid'] },
 
-  { key: 'sapId', label: 'SAP ID', type: 'text', group: 'identification', required: false, filterType: 'text', width: 110, maxLength: 12, digits: 12, headerAliases: ['sap id', 'sapid', 'sap', 'sap no', 'sap no.', 'sap number', 'sap asset id', 'sap asset no', 'sap asset number', 'sap code'] },
+  { key: 'sapId', label: 'SAP ID', type: 'text', group: 'identification', required: false, filterType: 'text', width: 110, maxLength: 12, digits: 12, headerAliases:['sap id', 'sapid', 'sap', 'sap no', 'sap no.', 'sap number', 'sap asset id', 'sap asset no', 'sap asset number', 'sap code'] },
 
   { key: 'type', label: 'Asset Type', type: 'select', group: 'identification', required: true, filterType: 'select', options: SEED_OPTIONS.type, width: 110, headerAliases: ['type', 'asset type', 'peripheral type'] },
   { key: 'assetTag', label: 'Computer / Asset Name', type: 'text', group: 'identification', required: true, filterType: 'text', width: 170, headerAliases: ['computer name', 'asset name', 'computer/asset name', 'hostname', 'peripheral name', 'software name'] },
@@ -53,7 +53,9 @@ export const COLUMNS = [
   { key: 'insuranceEnd', label: 'Insurance Expiry', type: 'date', group: 'procurement', required: false, filterType: 'date', width: 135, headerAliases: ['insurance expiry', 'insurance', 'insurance end', 'insurance expiry date', 'insurance end date', 'insurance valid till', 'insurance valid upto', 'insured till'] },
   { key: 'assignedDate', label: 'Assigned Date', type: 'date', group: 'assignment', required: false, filterType: 'date', width: 130, hint: 'Only while the status is In Use. Filled in automatically when it is handed over; change it only to back-date a hand-over.', headerAliases: ['assigned date', 'assignment date', 'date assigned', 'assigned on', 'date of assignment', 'issue date', 'date of issue'] },
 
-  { key: 'comments', label: 'Comments', type: 'textarea', group: 'notes', required: false, filterType: 'text', width: 200, headerAliases: ['comments', 'comment', 'remarks'] },
+  // Comments and Miscellaneous: side by side in forms (pair: half width each).
+  { key: 'comments', label: 'Comments', type: 'textarea', group: 'notes', required: false, filterType: 'text', width: 200, pair: true, headerAliases: ['comments', 'comment', 'remarks'] },
+  { key: 'misc', label: 'Miscellaneous', type: 'textarea', group: 'notes', required: false, filterType: 'text', width: 200, pair: true, maxLength: 2000, headerAliases: ['miscellaneous', 'misc', 'misc.', 'miscellaneous details', 'other details', 'others'] },
 
   { key: 'linkedPeripheralsText', label: 'Linked Peripherals', type: 'text', group: 'identification', required: false, filterType: 'text', width: 220, generated: true, wide: true, onlyIn: ASSET, headerAliases: ['linked peripherals'] },
   // A peripheral: the asset(s) it is linked to, and the user that asset is assigned to.
@@ -63,11 +65,22 @@ export const COLUMNS = [
   { key: 'version', label: 'Version', type: 'text', group: 'identification', required: false, filterType: 'text', width: 110, onlyIn: SOFTWARE, maxLength: 100, headerAliases: ['version', 'software version', 'ver'] },
   { key: 'startDate', label: 'Start Date', type: 'date', group: 'procurement', required: false, filterType: 'date', width: 120, onlyIn: SOFTWARE, headerAliases: ['start date', 'licence start', 'license start', 'subscription start', 'start', 'valid from', 'activation date', 'activated on'] },
   { key: 'quantity', label: 'Quantity', type: 'number', group: 'procurement', required: false, filterType: 'number', width: 90, onlyIn: SOFTWARE, headerAliases: ['quantity', 'qty', 'seats', 'licences', 'licenses', 'no of licences', 'no of licenses'] },
-  { key: 'price', label: 'Price per License', type: 'text', group: 'procurement', required: false, filterType: 'text', sortType: 'number', width: 130, onlyIn: SOFTWARE, maxLength: 50, headerAliases: ['price per license', 'price per licence', 'price', 'cost', 'amount', 'value'] },
-  { key: 'vendor', label: 'Vendor Name', type: 'text', group: 'procurement', required: false, filterType: 'text', width: 170, onlyIn: SOFTWARE, maxLength: 255, headerAliases: ['vendor name', 'vendor', 'vendor / used by', 'used by', 'who uses it', 'supplier', 'vendor or who uses it'] },
+  // Vendor Name and Price: softwares and assets (not peripherals). An asset's
+  // Vendor Name is picked from the Vendors master list (selectIn; a
+  // software's stays free text). An asset's price is a column only for the
+  // users given access (secretFor), and even they see it masked (XXXX) with
+  // the eye button.
+  { key: 'vendor', label: 'Vendor Name', type: 'text', group: 'procurement', required: false, filterType: 'text', width: 170, onlyIn: [ASSET, SOFTWARE], selectIn: [ASSET], maxLength: 255, headerAliases: ['vendor name', 'vendor', 'vendor / used by', 'used by', 'who uses it', 'supplier', 'vendor or who uses it'] },
+  { key: 'price', label: 'Price', type: 'text', group: 'procurement', required: false, filterType: 'text', sortType: 'number', width: 130, onlyIn: [ASSET, SOFTWARE], secretFor: [ASSET], maxLength: 50, headerAliases: ['price per license', 'price per licence', 'price', 'cost', 'amount', 'purchase price'] },
 
   { key: 'availability', label: 'Availability', type: 'text', group: 'identification', required: false, filterType: 'select', width: 110, generated: true, derivedFrom: 'Status', headerAliases: ['availability', 'available'] },
 ];
+
+// Whether a column belongs to a register (onlyIn: one register, or a list).
+export function appliesTo(col, registerKey) {
+  if (!col?.onlyIn) return true;
+  return Array.isArray(col.onlyIn) ? col.onlyIn.includes(registerKey) : col.onlyIn === registerKey;
+}
 
 export const REPORT_COLUMNS = COLUMNS.filter((col) => !col.hiddenInReport);
 
@@ -77,12 +90,29 @@ function relabel(columns, registerKey) {
   const own = fieldsOf(registerKey);
   const picked = own
     ? own.map((key) => columns.find((col) => col.key === key)).filter(Boolean)
-    : columns.filter((col) => !col.onlyIn || col.onlyIn === registerKey);
+    : columns.filter((col) => appliesTo(col, registerKey));
   return picked
     .map((col) => {
       const label = labelFor(col.key, col.label, registerKey);
-      return label === col.label ? col : { ...col, label };
+      const own = label === col.label ? col : { ...col, label };
+      // A master list in this register only (an asset's Vendor Name): picked
+      // from the list, no longer than a list value.
+      return col.selectIn?.includes(registerKey) ? { ...own, type: 'select', maxLength: 150 } : own;
     });
+}
+
+// An asset's price is a column only for the users given access to prices --
+// everyone else does not see it (not in the Report, its download, the Edit
+// form, record pages or History) -- but may still enter one on a new asset
+// (Data Entry, Bulk Upload: entryColumnsFor). Set from the server's answer
+// (serialAccess.usePriceAccess); hidden until it says so.
+let priceShown = false;
+export function setPriceShown(on) { priceShown = Boolean(on); }
+export function isPriceShown() { return priceShown; }
+
+function withoutHidden(columns, registerKey) {
+  if (priceShown) return columns;
+  return columns.filter((col) => !(col.key === 'price' && col.secretFor?.includes(registerKey)));
 }
 
 // The Report shows some columns next to another one, e.g. a peripheral's
@@ -108,16 +138,35 @@ const COLUMN_SETS = Object.fromEntries(
   }]),
 );
 
+// The same lists without the hidden columns (made once: the same array each time).
+const SHOWN_SETS = Object.fromEntries(
+  Object.entries(COLUMN_SETS).map(([key, sets]) => [key, Object.fromEntries(
+    Object.entries(sets).map(([kind, cols]) => [kind, withoutHidden(cols, key)]),
+  )]),
+);
+
+function columnSet(registerKey, kind) {
+  const key = COLUMN_SETS[registerKey] ? registerKey : ASSET;
+  return (priceShown ? COLUMN_SETS : SHOWN_SETS)[key][kind];
+}
+
 export function columnsFor(registerKey) {
-  return (COLUMN_SETS[registerKey] || COLUMN_SETS[ASSET]).all;
+  return columnSet(registerKey, 'all');
+}
+
+// Entering new records (Data Entry, the upload template): every column --
+// anyone who enters assets may type a price, though only the users given
+// access see it once saved.
+export function entryColumnsFor(registerKey) {
+  return COLUMN_SETS[COLUMN_SETS[registerKey] ? registerKey : ASSET].all;
 }
 
 export function reportColumnsFor(registerKey) {
-  return (COLUMN_SETS[registerKey] || COLUMN_SETS[ASSET]).report;
+  return columnSet(registerKey, 'report');
 }
 
 export function exportColumnsFor(registerKey) {
-  return (COLUMN_SETS[registerKey] || COLUMN_SETS[ASSET]).export;
+  return columnSet(registerKey, 'export');
 }
 
 export function byKeyFor(key, registerKey) {
@@ -187,14 +236,15 @@ export function validateAsset(values, {
   columns.forEach((col) => {
     const value = (values[col.key] ?? '').toString().trim();
     if (released && (col.key === 'user' || col.key === 'email' || col.key === 'assetTag')) return;
-    if (col.onlyIn && col.onlyIn !== registerKey) return;
+    if (!appliesTo(col, registerKey)) return;
     if (col.required && !value) {
       errors[col.key] = 'Required';
     } else if (col.type === 'email' && value && !EMAIL_RE.test(value)) {
       errors[col.key] = 'Enter a valid email address';
     } else if (col.key === 'quantity' && value && !QUANTITY_RE.test(value)) {
       errors[col.key] = 'A whole number, like 5';
-    } else if (col.key === 'price' && value && !PRICE_RE.test(cleanPrice(value))) {
+    } else if (col.key === 'price' && value && value.toUpperCase() !== 'XXXX' && !PRICE_RE.test(cleanPrice(value))) {
+      // (XXXX: a saved price kept hidden -- left as it is)
       errors[col.key] = 'An amount, like 12500 or 12500.50';
     } else if (col.key === 'srl' && value && (!serialRe.test(value) || value.includes('--'))
       && !(original && value.toUpperCase() === String(original.srl ?? '').trim().toUpperCase())) {
@@ -242,8 +292,7 @@ export function validateAsset(values, {
 
 export function emptyAsset(registerKey = ASSET) {
   const out = {};
-  (fieldsOf(registerKey) ? columnsFor(registerKey) : COLUMNS.filter((col) => col.onlyIn !== SOFTWARE))
-    .forEach((col) => { out[col.key] = ''; });
+  columnsFor(registerKey).forEach((col) => { out[col.key] = ''; });
   return out;
 }
 
@@ -262,10 +311,10 @@ export function isCloneBlank(key) {
 
 export function cloneAsset(record, registerKey = ASSET) {
   const out = {};
-  (fieldsOf(registerKey) ? columnsFor(registerKey) : COLUMNS.filter((col) => col.onlyIn !== SOFTWARE))
+  columnsFor(registerKey)
     .forEach((col) => {
-      const blanked = isCloneBlank(col.key) || col.generated;
-      out[col.key] = blanked ? '' : (record?.[col.key] ?? '');
-    });
+    const blanked = isCloneBlank(col.key) || col.generated;
+    out[col.key] = blanked ? '' : (record?.[col.key] ?? '');
+  });
   return out;
 }

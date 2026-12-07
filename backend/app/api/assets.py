@@ -254,6 +254,8 @@ def make_blueprint(register: Register) -> Blueprint:
         # Software: "renews" -- the id of an expired software (same name and
         # serial) this entry renews once it is verified.
         renews = str(data.pop("renews", None) or "").strip() if is_software else ""
+        # (An asset's price may be entered by anyone who enters assets -- once
+        # saved, only the users given access to prices see it.)
         errors = crud.validate_asset_fields(data, partial=False, register=register)
         reserved = crud.reserved_status_error(data.get("status"))
         if reserved:
@@ -363,6 +365,10 @@ def make_blueprint(register: Register) -> Blueprint:
         # Windows key) as XXXX; sent back unchanged, it means "keep the saved one".
         secret_serials.drop_mask(data, register.key)
         with get_db() as db:
+            # A saved asset's price: changed or removed only by the users given
+            # access to prices (anyone may enter one on a new asset).
+            if is_assets:
+                secret_serials.drop_unseen_price(db, current_user, [data])
             asset = crud.get_asset(db, asset_id, register)
             if asset is None:
                 return jsonify({"detail": f"{Noun} not found"}), 404
@@ -535,6 +541,16 @@ def make_blueprint(register: Register) -> Blueprint:
             notices.transferred(db, asset, was, current_user.username)
             return jsonify(serialize_one(db, asset))
 
+    def price_hidden(db, current_user) -> bool:
+        """An asset's price is not shown at all -- not even its changes in
+        History -- to anyone not given access to prices."""
+        return is_assets and not secret_serials.can_see_price(db, current_user)
+
+    def shown_events(db, current_user, events):
+        if not price_hidden(db, current_user):
+            return events
+        return [e for e in events if e.field != secret_serials.PRICE_FIELD]
+
     def history_query(args):
         actions = [a.strip() for a in args.getlist("action") if a.strip()]
         if any(a not in crud.EVENT_ACTIONS for a in actions):
@@ -592,6 +608,7 @@ def make_blueprint(register: Register) -> Blueprint:
             return jsonify({"detail": [problem]}), 422
 
         with get_db() as db:
+            query["hide_price"] = price_hidden(db, current_user)
             items, total = crud.list_history_by_asset(
                 db, limit=limit, offset=offset, register=register, **query,
             )
@@ -621,6 +638,7 @@ def make_blueprint(register: Register) -> Blueprint:
             return jsonify({"detail": [problem]}), 422
         applied = history_filters_applied(query)
         with get_db() as db:
+            query["hide_price"] = price_hidden(db, current_user)
             book, _, _ = history_export.history_workbook(
                 db, register, current_user.username, applied, pks=pks, **query)
         name = f"{register.plural}-movement-history-{today_ist().strftime('%d-%m-%Y')}.xlsx"
@@ -640,7 +658,7 @@ def make_blueprint(register: Register) -> Blueprint:
                 view = crud.deleted_record_view(db, asset_id, register)
                 if view is None:
                     return jsonify({"detail": f"{Noun} not found"}), 404
-                events = crud.list_asset_events(db, asset_id, register=register)
+                events = shown_events(db, current_user, crud.list_asset_events(db, asset_id, register=register))
                 return jsonify({
                     "items": [crud.event_to_dict(e) for e in events],
                     "total": len(events),
@@ -648,7 +666,7 @@ def make_blueprint(register: Register) -> Blueprint:
                 })
             if hidden_from(current_user, asset):
                 return jsonify({"detail": f"{Noun} not found"}), 404
-            events = crud.list_asset_events(db, asset.id, register=register)
+            events = shown_events(db, current_user, crud.list_asset_events(db, asset.id, register=register))
             return jsonify({
                 "items": [crud.event_to_dict(e) for e in events],
                 "total": len(events),
@@ -947,6 +965,8 @@ def make_blueprint(register: Register) -> Blueprint:
             }), 422
 
         with get_db() as db:
+            # (A new asset's price is taken from anyone uploading -- like Data
+            # Entry; only the users given access to prices see it afterwards.)
             # Abbreviations picked for types not in Master Data yet (shown and
             # editable before the import): all checked first, nothing imported
             # if one is unusable.
@@ -1017,28 +1037,60 @@ def make_blueprint(register: Register) -> Blueprint:
                 return jsonify({"canReveal": secret_serials.can_reveal(db, current_user.role),
                                 "mask": secret_serials.MASK})
 
-    # The register's hidden keys: a software's Serial Number, an asset's
-    # Windows activation key (app/secret_serials.py).
+    if is_assets:
+        @bp.route("/price-access", methods=["GET"])
+        @token_required
+        def price_access(current_user):
+            """May this user see asset prices (eye button, Report download)?"""
+            with get_db() as db:
+                return jsonify({"canSee": secret_serials.can_see_price(db, current_user)})
+
+        @bp.route("/price-totals", methods=["POST"])
+        @token_required
+        def price_totals(current_user):
+            """The Dashboard's Total Amount chart: the prices of these assets
+            (the ones the Dashboard shows, its filters applied) added up by
+            financial year of purchase (DOP, 1 April - 31 March) -- with the
+            ids behind each year, for a click to open them in the Report.
+            Only for the users given access to prices (and superadmins); the
+            prices themselves are not sent."""
+            activity.dont_record()  # a Dashboard view, not an action
+            data = request.get_json(silent=True) or {}
+            ids = list(dict.fromkeys(str(i) for i in (data.get("ids") or []) if i))[:50000]
+            with get_db() as db:
+                if not secret_serials.can_see_price(db, current_user):
+                    return jsonify({"detail": "You are not allowed to see asset prices."}), 403
+                return jsonify(crud.price_totals_by_fiscal_year(db, ids))
+
+    # The register's hidden values: a software's Serial Number; an asset's
+    # Windows activation key and price (app/secret_serials.py).
     secrets = secret_serials.secret_fields(register.key)
     if secrets:
         reply_key = {secret_serials.SERIAL_FIELD: "serials",
-                     secret_serials.WINDOWS_KEY_FIELD: "windowsKeys"}
+                     secret_serials.WINDOWS_KEY_FIELD: "windowsKeys",
+                     secret_serials.PRICE_FIELD: "prices"}
 
         @bp.route("/serials", methods=["POST"])
         @token_required
-        @require_superadmin
         def export_serials(current_user):
-            """The Report download by a superadmin: the real hidden keys of the
-            rows being downloaded ({"serials" | "windowsKeys": {id: key}}).
-            Every other profile's download keeps them masked (XXXX). In the
-            Activity Log."""
+            """The Report download: the real hidden values of the rows being
+            downloaded that this user may have ({"serials" | "windowsKeys" |
+            "prices": {id: value}}) -- a superadmin: all of them; a user given
+            access to asset prices: the prices. Everything else stays masked
+            (XXXX). In the Activity Log."""
             data = request.get_json(silent=True) or {}
             ids = [str(i) for i in (data.get("ids") or []) if i][:20000]
             with get_db() as db:
+                superadmin = current_user.role == roles.SUPERADMIN
+                fields = {f: a for f, a in secrets.items()
+                          if superadmin or (f == secret_serials.PRICE_FIELD
+                                            and secret_serials.can_see_price(db, current_user))}
+                if not fields:
+                    return jsonify({"detail": "You are not allowed to download these hidden values."}), 403
                 rows = (db.query(register.model).filter(register.model.id.in_(ids)).all()
                         if ids else [])
                 out, counts = {}, []
-                for field, attr in secrets.items():
+                for field, attr in fields.items():
                     found = {r.id: getattr(r, attr) for r in rows if getattr(r, attr)}
                     out[reply_key[field]] = found
                     counts.append(f"{secret_serials.SECRET_LABELS[field]}s "
@@ -1062,8 +1114,9 @@ def make_blueprint(register: Register) -> Blueprint:
                 item = crud.get_asset(db, asset_id, register)
                 if item is None or hidden_from(current_user, item):
                     return jsonify({"detail": f"{Noun} not found"}), 404
-                if not secret_serials.can_reveal(db, current_user.role):
-                    return jsonify({"detail": f"Your profile is not allowed to see {register.noun} {what}s. "
+                if not secret_serials.can_reveal_field(db, current_user, register.key, field):
+                    who = "You are" if field == secret_serials.PRICE_FIELD else "Your profile is"
+                    return jsonify({"detail": f"{who} not allowed to see {register.noun} {what}s. "
                                               "A superadmin can allow it under Admin controls."}), 403
                 activity.note(target=item.asset_id,
                               summary=f"Revealed the {what} of {item.asset_id}"

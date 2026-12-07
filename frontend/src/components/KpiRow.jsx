@@ -17,13 +17,24 @@ const KpiRow = ({ tiles }) => {
         <ChevronDown size={14} className="kpi-toggle-caret" aria-hidden="true" />
       </button>
       <div className={`kpi-row${open ? '' : ' is-collapsed'}`}>
-        {tiles.map(({ key, label, value, sub, tone }) => (
-          <div className="kpi-tile" key={key}>
-            <div className="kpi-label">{label}</div>
-            <div className={`kpi-value${tone ? ` kpi-value-${tone}` : ''}`}>{value}</div>
-            {sub !== undefined && <div className="kpi-sub">{sub}</div>}
-          </div>
-        ))}
+        {tiles.map(({ key, label, value, sub, tone, onOpen }) => {
+          const body = (
+            <>
+              <div className="kpi-label">{label}</div>
+              <div className={`kpi-value${tone ? ` kpi-value-${tone}` : ''}`}>{value}</div>
+              {sub !== undefined && <div className="kpi-sub">{sub}</div>}
+            </>
+          );
+          // A tile with records behind it opens them in the Report.
+          return onOpen ? (
+            <button type="button" className="kpi-tile kpi-tile-link" key={key} onClick={onOpen}
+              title="See them in the Report">
+              {body}
+            </button>
+          ) : (
+            <div className="kpi-tile" key={key}>{body}</div>
+          );
+        })}
       </div>
     </>
   );

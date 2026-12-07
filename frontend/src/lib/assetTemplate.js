@@ -57,8 +57,11 @@ const EXAMPLE_VALUES = {
   warrantyEnd: '14-04-2029',
   insuranceEnd: '14-04-2027',
   assignedDate: '20-04-2026',
+  vendor: 'Dell India',
+  price: '45000',
   dateOfJoining: '02-03-2026',
   comments: 'Replaced an older unit. Keyboard changed under warranty in 2027.',
+  misc: 'Charger kept with IT. Bag issued.',
 };
 
 const SOFTWARE_EXAMPLE_VALUES = {
@@ -71,6 +74,7 @@ const SOFTWARE_EXAMPLE_VALUES = {
   price: '125000',
   vendor: 'Microsoft (via Rediff Infotech)',
   comments: 'Volume licence for the Accounts team.',
+  misc: 'Licence certificate filed with Accounts.',
 };
 
 function fallbackExample(col, optionsFor) {
@@ -103,9 +107,9 @@ export function templateFieldGuide(columns, optionsFor, registerKey = null) {
         : 'The serial number on the device. Fine to leave blank and scan or type it in later.');
       notes.push(registerKey === 'peripheral'
         ? 'Letters, numbers, spaces and hyphens only — a row with /, a dot or any other symbol in it '
-        + 'is not imported. Saved in capitals.'
+          + 'is not imported. Saved in capitals.'
         : 'Letters, numbers and hyphens only — a row with a space, / or any other symbol in it '
-        + 'is not imported. Saved in capitals.');
+          + 'is not imported. Saved in capitals.');
     }
     if (col.key === 'windowsKey') {
       notes.push('The Windows activation key, as you have it — any text. Optional. '
@@ -117,6 +121,9 @@ export function templateFieldGuide(columns, optionsFor, registerKey = null) {
     if (col.key === 'price') {
       notes.push('The amount, like 125000 or 125000.50. Commas and ₹ are fine; anything else '
         + 'is cleared and reported, and the rest of the row is still imported. Optional.');
+      if (!software) {
+        notes.push('Kept hidden once imported — only the people given access to prices can see it.');
+      }
     }
     if (software && col.key === 'warrantyEnd') {
       notes.push('When the licence or subscription is next due for renewal. Optional. '

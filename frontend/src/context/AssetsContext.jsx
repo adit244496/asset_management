@@ -21,6 +21,7 @@ function normalizeAsset(raw) {
     'verification', 'verifiedBy', 'verifiedAt', 'verificationNote',
     'srlMasked',
     'windowsKeyMasked',
+    'priceMasked',
     'expired',
     'lifecycle',
     'pendingApproval',
@@ -63,7 +64,7 @@ export function AssetsProvider({ children }) {
     setRegisterState(next);
     try {
       window.localStorage.setItem(REGISTER_STORAGE_KEY, next);
-    } catch { }
+    } catch {  }
   }, []);
 
   const refresh = useCallback(async ({ quiet = false } = {}) => {
@@ -92,7 +93,7 @@ export function AssetsProvider({ children }) {
         ? { ...prev, ...Object.fromEntries(others.map((k) => [k, null])) } : prev));
     }
     if (keys.includes(register) && rows[register] !== null) {
-      refresh({ quiet: true }).catch(() => { });
+      refresh({ quiet: true }).catch(() => {  });
     }
   });
 
@@ -107,11 +108,11 @@ export function AssetsProvider({ children }) {
       return;
     }
     if (rows[register] !== null) return;
-    refresh().catch(() => { });
+    refresh().catch(() => {  });
   }, [isAuthenticated, register, rows, refresh]);
 
   const syncMasters = useCallback(() => {
-    reloadMasters().catch(() => { });
+    reloadMasters().catch(() => {  });
   }, [reloadMasters]);
 
   const base = `/${pathOf(register)}`;

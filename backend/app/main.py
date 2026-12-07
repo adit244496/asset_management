@@ -149,6 +149,7 @@ def ensure_asset_columns() -> None:
                        "IT head and Also inform addresses. Change them on Master Data > Notifications.")
     _add_missing_columns("asset_events", _EVENT_COLUMN_PATCHES)
     _add_missing_columns("asset_types", _ASSET_TYPE_COLUMN_PATCHES)
+    _add_missing_columns("access_settings", _ACCESS_COLUMN_PATCHES)
 
     from app import crud
     for reg, names in added.items():
@@ -247,11 +248,19 @@ def drop_sub_location() -> None:
         )
 
 
+# (misc -- Miscellaneous, on every register -- is last in each list: it is
+# the last column of each table.)
 _REGISTER_EXTRA_PATCHES: dict[str, list] = {
     "softwares": [("start_date", "VARCHAR(20)", None), ("renews_id", "VARCHAR(36)", None),
-                  ("reminder_muted_for", "VARCHAR(20)", None)],
-    "assets": [("windows_key", "VARCHAR(255)", None)],
+                  ("reminder_muted_for", "VARCHAR(20)", None), ("misc", "VARCHAR(2000)", None)],
+    "assets": [("windows_key", "VARCHAR(255)", None), ("vendor", "VARCHAR(255)", None),
+               ("price", "VARCHAR(50)", None), ("misc", "VARCHAR(2000)", None)],
+    "peripherals": [("misc", "VARCHAR(2000)", None)],
 }
+
+_ACCESS_COLUMN_PATCHES = [
+    ("asset_price_user_ids", "VARCHAR(4000)", None),
+]
 
 
 def widen_windows_key() -> None:

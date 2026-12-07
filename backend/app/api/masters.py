@@ -50,7 +50,8 @@ def list_all_masters(current_user):
 def _categories():
     return [
         {"key": spec.key, "label": spec.label, "plural": spec.plural, "field": spec.row_key,
-         **({"classification": spec.classification} if spec.classification else {})}
+         # The one register the list is for (Makes of assets / peripherals, Vendors).
+         **({"classification": spec.register_key} if spec.register_key else {})}
         for spec in MASTER_SPECS
     ]
 

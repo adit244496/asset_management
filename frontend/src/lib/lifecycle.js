@@ -1,3 +1,4 @@
+import { fiscalLabel, fiscalStartYear } from './fiscal';
 import { ASSET } from './registers';
 import { haystackOf, wordMatch } from './textSearch';
 
@@ -37,24 +38,28 @@ export function searchRows(rows, query, columns) {
   return rows.filter((r) => wordMatch(haystackOf(...keys.map((k) => r[k])), q));
 }
 
-export function trendByYear(rows) {
+// New and replaced records per year of purchase (DOP). `fiscal`: by financial
+// year (April to March), labelled "FY 2023-24", instead of calendar year.
+export function trendByYear(rows, { fiscal = false } = {}) {
   const counts = {};
   let undated = 0;
   inFleet(rows).forEach((r) => {
-    const year = /^(\d{4})-\d{2}-\d{2}$/.exec(String(r.dop || '').trim())?.[1];
-    if (!year) { undated += 1; return; }
+    const year = fiscal
+      ? fiscalStartYear(r.dop)
+      : Number(/^(\d{4})-\d{2}-\d{2}$/.exec(String(r.dop || '').trim())?.[1]) || null;
+    if (year === null) { undated += 1; return; }
     counts[year] = counts[year] || { [NEW]: 0, [REPLACED]: 0 };
     counts[year][lifecycleOf(r)] += 1;
   });
   const present = Object.keys(counts).map(Number).sort((a, b) => a - b);
-  const years = [];
+  const starts = [];
   if (present.length) {
-    for (let y = present[0]; y <= present[present.length - 1]; y += 1) years.push(String(y));
+    for (let y = present[0]; y <= present[present.length - 1]; y += 1) starts.push(y);
   }
   return {
-    years,
-    [NEW]: years.map((y) => counts[y]?.[NEW] || 0),
-    [REPLACED]: years.map((y) => counts[y]?.[REPLACED] || 0),
+    years: starts.map((y) => (fiscal ? fiscalLabel(y) : String(y))),
+    [NEW]: starts.map((y) => counts[y]?.[NEW] || 0),
+    [REPLACED]: starts.map((y) => counts[y]?.[REPLACED] || 0),
     undated,
   };
 }

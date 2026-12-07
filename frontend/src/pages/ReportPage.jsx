@@ -35,7 +35,7 @@ import {
 import { useLongPress } from '../lib/longPress';
 import { EXPIRED_EDIT_NOTE, editLockedAsExpired } from '../lib/warranty';
 import { isExpiredSoftware, shownUsage } from '../lib/softwareUsage';
-import { cloneSecrets } from '../lib/serialAccess';
+import { cloneSecrets, usePriceAccess } from '../lib/serialAccess';
 import { ASSET, PERIPHERAL, SOFTWARE } from '../lib/registers';
 import {
   byKey, cloneAsset, COLUMNS, columnsFor, isNumericColumn, reportColumnsFor,
@@ -195,13 +195,16 @@ const ReportPage = () => {
   } = useAssets();
   const { isMastered } = useMasters();
   const { isAdmin, isSuperadmin, canWrite, canEdit, canEditExpired } = useAuth();
+  const canSeePrice = usePriceAccess();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const reportColumns = useMemo(() => reportColumnsFor(register), [register]);
+  // (An asset's Price is a column only for the users given access to prices.)
+  const reportColumns = useMemo(() => reportColumnsFor(register), [register, canSeePrice]); // eslint-disable-line react-hooks/exhaustive-deps
   const isSoftware = register === SOFTWARE;
   const searchColumns = useMemo(() => {
-    const own = register === SOFTWARE ? columnsFor(register) : COLUMNS;
+    const own = (register === SOFTWARE ? columnsFor(register) : COLUMNS)
+      .filter((c) => !(c.key === 'price' && c.secretFor?.includes(register)));  // hidden: not searched
     return own.some((c) => c.key === 'assetId') ? own : [...own, byKey('assetId')];
   }, [register]);
 
@@ -260,7 +263,7 @@ const ReportPage = () => {
     let live = true;
     api.get('/notifications/mode')
       .then((res) => { if (live) setNotifyMode(res.data?.mode || 'off'); })
-      .catch(() => { });
+      .catch(() => {  });
     return () => { live = false; };
   }, [settingsTick]);
   const exportRef = useRef(null);
@@ -269,7 +272,10 @@ const ReportPage = () => {
   const dateRangeRef = useRef(null);
   const datePresets = useMemo(() => getDatePresets(), []);
 
-  const fromAssistant = location.state?.assistantReport || null;
+  // A list of records to show: from the assistant, or from a Dashboard chart
+  // bar / KPI tile (exactly the records it counted).
+  const fromDashboard = location.state?.dashboardReport || null;
+  const fromAssistant = location.state?.assistantReport || fromDashboard;
   const [idFilter, setIdFilter] = useState(null);
   const [seenAssistant, setSeenAssistant] = useState(null);
   if (fromAssistant && fromAssistant !== seenAssistant) {
@@ -282,7 +288,8 @@ const ReportPage = () => {
     const n = (fromAssistant.ids || []).length;
     setBanner({
       kind: 'info',
-      text: `From the assistant: ${fromAssistant.title || 'report'} — ${n} ${n === 1 ? meta.one : meta.many}. Reset clears it.`,
+      text: `${fromDashboard ? 'From the Dashboard' : 'From the assistant'}: ${fromAssistant.title || 'report'} `
+        + `— ${n.toLocaleString('en-IN')} ${n === 1 ? meta.one : meta.many}. Reset clears it.`,
     });
   }
 
@@ -306,11 +313,12 @@ const ReportPage = () => {
   }, []);
 
   useEffect(() => {
-    if (location.state?.search || location.state?.ageBand || location.state?.assistantReport) {
+    if (location.state?.search || location.state?.ageBand || location.state?.assistantReport
+      || location.state?.dashboardReport) {
       navigate(location.pathname, { replace: true, state: null });
     }
   }, [location.pathname, location.state?.search, location.state?.ageBand,
-  location.state?.assistantReport, navigate]);
+    location.state?.assistantReport, location.state?.dashboardReport, navigate]);
 
   const setFilter = (key, patch) => {
     setFilters((prev) => ({ ...prev, [key]: { ...prev[key], ...patch } }));
@@ -469,20 +477,24 @@ const ReportPage = () => {
   const clearSelection = () => setSelected(new Set());
   // The rows as shown, for the export: an expired software has no Usage.
   const shownRows = () => (isSoftware ? sorted.map((r) => ({ ...r, status: shownUsage(r, register) })) : sorted);
-  // The download: a hidden key -- a software's Serial Number, an asset's
-  // Windows activation key -- is masked (XXXX) except in a superadmin's
-  // download, which fetches the real ones (in the Activity Log).
+  // The download: a hidden value -- a software's Serial Number, an asset's
+  // Windows activation key or price -- is masked (XXXX) except for whoever may
+  // have it: a superadmin gets them all; a user given access to asset prices
+  // gets the prices. Fetched for the download (in the Activity Log).
   const rowsToDownload = async () => {
     const rows = shownRows();
-    if (register === PERIPHERAL || !isSuperadmin) return rows;
+    const mayFetch = isSuperadmin || (register === ASSET && canSeePrice);
+    if (register === PERIPHERAL || !mayFetch) return rows;
     try {
       const res = await api.post(`/${isSoftware ? 'softwares' : 'assets'}/serials`, { ids: rows.map((r) => r.id) });
       const serials = res.data?.serials || {};
       const winKeys = res.data?.windowsKeys || {};
+      const prices = res.data?.prices || {};
       return rows.map((r) => ({
         ...r,
         ...(serials[r.id] ? { srl: serials[r.id] } : {}),
         ...(winKeys[r.id] ? { windowsKey: winKeys[r.id] } : {}),
+        ...(prices[r.id] ? { price: prices[r.id] } : {}),
       }));
     } catch (err) {
       setBanner({ text: errorMessage(err, 'Could not fetch the hidden keys — downloaded with them masked.'), kind: 'error' });
@@ -526,7 +538,7 @@ const ReportPage = () => {
       setBanner({
         text: soldCount
           ? `The selected ${soldCount === 1 ? meta.one : meta.many} ${soldCount === 1 ? 'was' : 'were'} sold, `
-          + 'and a sold record cannot be scrapped. Nothing was changed.'
+            + 'and a sold record cannot be scrapped. Nothing was changed.'
           : `Every selected ${meta.one} is already deleted. Nothing was changed.`,
         kind: 'error',
       });
@@ -534,7 +546,7 @@ const ReportPage = () => {
     }
     const soldNote = soldCount
       ? `\n\n${soldCount} sold ${soldCount === 1 ? meta.one : meta.many} in the selection `
-      + `${soldCount === 1 ? 'is' : 'are'} left out — a sold record cannot be scrapped.`
+        + `${soldCount === 1 ? 'is' : 'are'} left out — a sold record cannot be scrapped.`
       : '';
 
     const what = live.length === 1
@@ -581,9 +593,9 @@ const ReportPage = () => {
         ? (scrapLinked
           ? `\n\nLinked peripherals (${linkedTo.join(', ')}) will be scrapped too${sharedNote}`
           : `\n\nLinked peripherals (${linkedTo.join(', ')}) will be unlinked and sent to stock`
-          + (sharedOthers.length
-            ? `, except shared ones still on other assets, which only come off this one: ${sharedOthers.join('; ')}.`
-            : '.'))
+            + (sharedOthers.length
+              ? `, except shared ones still on other assets, which only come off this one: ${sharedOthers.join('; ')}.`
+              : '.'))
         : register === PERIPHERAL
           ? `\n\n${live.length === 1 ? 'It' : 'They'} will be unlinked from ${linkedTo.join(', ')}.`
           : '';
@@ -636,7 +648,7 @@ const ReportPage = () => {
         const offOthers = res.unlinkedFromOthers || [];
         links = (scrappedToo.length
           ? `Linked peripheral${scrappedToo.length === 1 ? '' : 's'} ${listed(scrappedToo)} scrapped too`
-          + (offOthers.length ? ` and taken off ${listed(offOthers)}` : '') + '. ' : '')
+            + (offOthers.length ? ` and taken off ${listed(offOthers)}` : '') + '. ' : '')
           + (toStock.length
             ? `Linked peripheral${toStock.length === 1 ? '' : 's'} ${listed(toStock)} sent to stock. ` : '');
       } else if (register === ASSET && unlinked.length) {
@@ -1349,6 +1361,16 @@ const ReportPage = () => {
                           {isNotRecorded(row.price)
                             ? <span className="cell-empty">{NOT_RECORDED}</span>
                             : formatPrice(row.price)}
+                        </td>
+                      );
+                    }
+                    // An asset's price: hidden (XXXX); the users given access get the eye button.
+                    if (register === ASSET && col.key === 'price') {
+                      return (
+                        <td key={col.key} className="num-cell">
+                          {isNotRecorded(row.price)
+                            ? <span className="cell-empty">{NOT_RECORDED}</span>
+                            : <SecretSerial record={row} field="price" className="" />}
                         </td>
                       );
                     }

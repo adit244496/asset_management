@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from app.models import AssetStatus, AssetType, Company, Department, Floor, Location, Make
+from app.models import AssetStatus, AssetType, Company, Department, Floor, Location, Make, Vendor
 
 
 @dataclass(frozen=True)
@@ -13,10 +13,18 @@ class MasterSpec:
     asset_attr: str
     field: str = ""
     classification: Optional[str] = None
+    # A list for one register only, kept in a table of its own (Vendors:
+    # assets) -- unlike a classification, which shares one table (Makes).
+    only_for: Optional[str] = None
 
     @property
     def row_key(self) -> str:
         return self.field or self.key
+
+    @property
+    def register_key(self) -> Optional[str]:
+        """The one register this list is for (None: every register)."""
+        return self.classification or self.only_for
 
     def scope(self) -> list:
         if self.classification is None:
@@ -29,7 +37,7 @@ class MasterSpec:
         return self.model(**values)
 
     def applies_to(self, register_key: Optional[str]) -> bool:
-        return self.classification is None or self.classification == register_key
+        return self.register_key is None or self.register_key == register_key
 
 
 MAKE_CLASSIFICATIONS = (("asset", "Asset"), ("peripheral", "Peripheral"))
@@ -89,6 +97,15 @@ MASTER_SPECS: list[MasterSpec] = [
         )
         for key, noun in MAKE_CLASSIFICATIONS
     ],
+    # An asset's Vendor Name (a software's vendor stays free text).
+    MasterSpec(
+        key="vendor",
+        model=Vendor,
+        label="Vendor",
+        plural="Vendors",
+        asset_attr="vendor",
+        only_for="asset",
+    ),
 ]
 
 MASTERS: dict[str, MasterSpec] = {spec.key: spec for spec in MASTER_SPECS}

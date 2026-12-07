@@ -91,10 +91,11 @@ def _events(db: Session, pks: list[str], filters: list[Any], register: Register)
 def history_workbook(db: Session, register: Register, saved_by: str, applied: list[str],
                      pks: Optional[list[str]] = None, **query: Any) -> tuple[bytes, int, int]:
     if pks is not None:
-        query = {}
+        query = {"hide_price": query.get("hide_price", False)}
     items, total = crud.list_history_by_asset(db, register=register, limit=MAX_RECORDS, offset=0,
                                               cap=MAX_RECORDS, pks=pks, **query)
-    filter_keys = ("query", "action", "actor", "field", "date_from", "date_to", "search_in", "types", "statuses")
+    filter_keys = ("query", "action", "actor", "field", "date_from", "date_to", "search_in", "types", "statuses",
+                   "hide_price")
     filters = crud._history_filters(register=register, **{k: query[k] for k in filter_keys if k in query})
 
     order = {row["assetPk"]: i for i, row in enumerate(items)}

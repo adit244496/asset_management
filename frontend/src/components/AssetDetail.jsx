@@ -3,6 +3,7 @@ import { columnsFor, groupsFor } from '../lib/schema';
 import { useAssets } from '../context/AssetsContext';
 import { NOT_RECORDED, isNotRecorded } from '../lib/notRecorded';
 import { WARRANTY_LABELS, daysUntilExpiry, licenceExpired, warrantyState } from '../lib/warranty';
+import { usePriceAccess } from '../lib/serialAccess';
 import SecretSerial from './SecretSerial';
 import StatusBadge from './StatusBadge';
 import './AssetDetail.css';
@@ -36,6 +37,9 @@ function showValue(asset, key) {
 
 const AssetDetail = ({ asset, omit = [] }) => {
   const { register } = useAssets();
+  // An asset's Price is shown only to the users given access (columnsFor
+  // leaves it out for everyone else); this re-draws once that is known.
+  usePriceAccess();
   if (!asset) return null;
   const reg = asset.register || register;
   const software = reg === 'software';
@@ -83,7 +87,7 @@ const AssetDetail = ({ asset, omit = [] }) => {
                       ? <StatusBadge status={asset.status} record={asset} register={reg} />
                       : (isNotRecorded(asset[col.key])
                         ? <span className="asset-detail-empty">{NOT_RECORDED}</span>
-                        : (col.key === 'srl' || col.key === 'windowsKey'
+                        : (col.key === 'srl' || col.key === 'windowsKey' || (col.key === 'price' && col.secretFor?.includes(reg))
                           ? <SecretSerial record={{ ...asset, register: reg }} className="" field={col.key} />
                           : showValue(asset, col.key)))}
                   </dd>

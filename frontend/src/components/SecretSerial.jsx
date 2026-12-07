@@ -1,19 +1,22 @@
 import { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { errorMessage } from '../api';
-import { SECRET_REGISTER, isSerialMask, revealSerial, useSerialAccess } from '../lib/serialAccess';
+import { SECRET_REGISTER, isSerialMask, revealSerial, useSecretAccess } from '../lib/serialAccess';
 import './SecretSerial.css';
 
-// A Serial Number -- or, with field="windowsKey", a Windows activation key --
-// as shown in lists and on records. A hidden key (a software's serial, an
-// asset's Windows key) comes from the server masked (XXXX); a profile allowed
-// under Admin controls gets an eye button to see it, and again to hide it.
-// Anything else is shown as it is.
-const WHAT = { srl: 'serial number', windowsKey: 'Windows activation key' };
+// A Serial Number -- or, with field="windowsKey" / "price", an asset's Windows
+// activation key or price -- as shown in lists and on records. A hidden value
+// comes from the server masked (XXXX); whoever is allowed under Admin controls
+// (the keys: by profile; an asset's price: the users given access) gets an eye
+// button to see it, and again to hide it. Anything else is shown as it is.
+const WHAT = { srl: 'serial number', windowsKey: 'Windows activation key', price: 'price' };
+const RUPEES = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+const asShown = (field, value) => (field === 'price' && Number.isFinite(Number(value)) && String(value).trim() !== ''
+  ? `₹ ${RUPEES.format(Number(value))}` : value);
 
 const SecretSerial = ({ record, className = 'serial-mono', field = 'srl' }) => {
   const what = WHAT[field] || 'value';
-  const canReveal = useSerialAccess();
+  const canReveal = useSecretAccess(field);
   const [shown, setShown] = useState(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -50,7 +53,7 @@ const SecretSerial = ({ record, className = 'serial-mono', field = 'srl' }) => {
     <span className="secret-serial" onClick={stop} onKeyDown={stop} onPointerDown={stop}>
       <span className={`${className}${shown === null ? ' secret-serial-mask' : ''}`}
         title={shown === null ? `${what[0].toUpperCase()}${what.slice(1)} hidden` : undefined}>
-        {shown === null ? value : shown}
+        {shown === null ? value : asShown(field, shown)}
       </span>
       {canReveal && (
         <button

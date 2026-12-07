@@ -33,7 +33,7 @@ export const REGISTERS = {
     many: 'softwares',
     idPrefix: 'SFT',
     fields: ['assetTag', 'version', 'status', 'srl', 'quantity', 'poNo',
-      'startDate', 'warrantyEnd', 'price', 'vendor', 'comments'],
+      'startDate', 'warrantyEnd', 'price', 'vendor', 'comments', 'misc'],
     labels: {
       assetId: 'Software ID',
       assetTag: 'Software Name',
@@ -41,6 +41,7 @@ export const REGISTERS = {
       srl: 'Serial Number',
       poNo: 'PO Number',
       warrantyEnd: 'Renewal Date',
+      price: 'Price per License',
       comments: 'Comment',
     },
   },

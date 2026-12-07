@@ -86,11 +86,17 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+/* The asset row with Total Amount beside the Procurement Trend (smaller
+   screens: the rules below wrap it like the other rows). */
+.dashboard-row-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .dashboard-row-single {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.dashboard-row>.chart-card {
+.dashboard-row > .chart-card {
   min-width: 0;
   height: 100%;
 }
@@ -144,7 +150,6 @@
 }
 
 @media (max-width: 768px) {
-
   .dashboard-row-top,
   .dashboard-row-bottom {
     grid-template-columns: 1fr;

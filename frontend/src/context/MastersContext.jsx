@@ -32,18 +32,20 @@ export function MastersProvider({ children }) {
       setError((prev) => (prev ? null : prev));
       return;
     }
-    reload().catch(() => { });
+    reload().catch(() => {  });
   }, [isAuthenticated, reload]);
 
   useLiveEvent(TOPIC.masters, () => {
-    if (isAuthenticated) reload().catch(() => { });
+    if (isAuthenticated) reload().catch(() => {  });
   });
 
   const listKey = useCallback((key, registerKey) => {
     const own = categories.filter((c) => (c.field || c.key) === key);
     const hit = own.find((c) => c.classification && c.classification === registerKey)
       || own.find((c) => !c.classification);
-    return hit ? hit.key : key;
+    if (hit) return hit.key;
+    // Lists only for other registers (Vendors are for assets): none here.
+    return registerKey && own.length ? null : key;
   }, [categories]);
 
   const categoriesFor = useCallback(

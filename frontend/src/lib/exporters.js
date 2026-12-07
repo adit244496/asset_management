@@ -10,7 +10,7 @@ import {
 } from './assetTemplate';
 import { formatDate, formatDateTime } from './dates';
 import { ASSET, registerOf } from './registers';
-import { columnsFor, exportColumnsFor } from './schema';
+import { columnsFor, entryColumnsFor, exportColumnsFor } from './schema';
 
 const loadXLSX = () => import('xlsx');
 
@@ -118,9 +118,11 @@ const ROW_COLUMN = 'Row in the upload';
 export const FAILED_SHEET_NAME = 'Fix and re-upload';
 export const CLEANED_SHEET_NAME = 'Imported with changes';
 
+// The upload template and the "not imported" file: every column a new record
+// can have (an asset's Price too -- anyone may enter one; entryColumnsFor).
 export async function exportImportReport(report, filename, register = ASSET) {
   const XLSX = await loadXLSX();
-  const cols = templateColumns(columnsFor(register));
+  const cols = templateColumns(entryColumnsFor(register));
 
   const sheetFor = (entries, reasonHeader) => {
     const header = [...cols.map((c) => c.label), ROW_COLUMN, reasonHeader];
@@ -133,7 +135,7 @@ export async function exportImportReport(report, filename, register = ASSET) {
       ];
     });
     const ws = XLSX.utils.aoa_to_sheet([header, ...body]);
-    ws['!cols'] = [...templateColumnWidths(columnsFor(register)), { wch: 16 }, { wch: 70 }];
+    ws['!cols'] = [...templateColumnWidths(entryColumnsFor(register)), { wch: 16 }, { wch: 70 }];
     return ws;
   };
 
@@ -149,7 +151,7 @@ export async function exportImportReport(report, filename, register = ASSET) {
 
 export async function exportTemplate(optionsFor, register = ASSET, filename = null) {
   const XLSX = await loadXLSX();
-  const columns = withUploadColumns(columnsFor(register), register);
+  const columns = withUploadColumns(entryColumnsFor(register), register);
 
   const dataSheet = XLSX.utils.aoa_to_sheet([templateHeaderRow(columns)]);
   dataSheet['!cols'] = templateColumnWidths(columns);

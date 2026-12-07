@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Eye, EyeOff, ListPlus, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import api, { errorMessage } from '../api';
 import Banner from '../components/Banner';
@@ -179,18 +179,23 @@ const MasterDataPage = ({ initialTab = null }) => {
   const showingUsers = active === USERS_TAB;
   const showingNotify = active === NOTIFY_TAB;
 
+  // The list last asked for: a slower answer for a tab already left (e.g.
+  // Types, still loading when Vendors was clicked) must not fill the table.
+  const wantedRef = useRef(null);
   const load = useCallback(async (key, { quiet = false } = {}) => {
     if (!key || key === USERS_TAB || key === NOTIFY_TAB) return;
+    wantedRef.current = key;
     if (!quiet) setLoading((prev) => (prev ? prev : true));
     try {
       const res = await api.get(`/masters/${encodeURIComponent(key)}?includeInactive=true`);
+      if (wantedRef.current !== key) return;
       setRows(res.data?.items || []);
     } catch (err) {
-      if (quiet) return;
+      if (quiet || wantedRef.current !== key) return;
       setBanner({ text: errorMessage(err, 'Could not load this master table.'), kind: 'error' });
       setRows([]);
     } finally {
-      if (!quiet) setLoading(false);
+      if (!quiet && wantedRef.current === key) setLoading(false);
     }
   }, []);
 
@@ -202,7 +207,7 @@ const MasterDataPage = ({ initialTab = null }) => {
 
   const refreshAll = useCallback(async () => {
     await load(active);
-    reloadMasters().catch(() => { });
+    reloadMasters().catch(() => {  });
   }, [active, load, reloadMasters]);
 
   const selectCategory = (key) => {
@@ -279,7 +284,7 @@ const MasterDataPage = ({ initialTab = null }) => {
       setBanner({
         text: row.isShared
           ? `A "${row.name}" now belongs to one asset at a time — linking one to another `
-          + 'asset will move it.'
+            + 'asset will move it.'
           : `A "${row.name}" can now be linked to several assets at once.`,
         kind: 'success',
       });
@@ -299,7 +304,7 @@ const MasterDataPage = ({ initialTab = null }) => {
         text: value === null
           ? `"${row.name}" is no longer watched for low stock.`
           : `Restock threshold of "${row.name}" set to ${value}: the stock alert is emailed when `
-          + `${value} or fewer are In Stock.`,
+            + `${value} or fewer are In Stock.`,
         kind: 'success',
       });
       await refreshAll();
@@ -403,304 +408,304 @@ const MasterDataPage = ({ initialTab = null }) => {
           )}
         </div>
 
-        {!showingUsers && !showingNotify && <Banner banner={banner} onDismiss={() => setBanner(null)} />}
+      {!showingUsers && !showingNotify && <Banner banner={banner} onDismiss={() => setBanner(null)} />}
 
-        {!categories.length ? (
-          <div className="panel">
-            {loaded ? 'No master tables are configured on the server.' : 'Loading master tables…'}
+      {!categories.length ? (
+        <div className="panel">
+          {loaded ? 'No master tables are configured on the server.' : 'Loading master tables…'}
+        </div>
+      ) : (
+        <>
+          <div className="master-tabs" role="tablist">
+            {tabCategories.map((c) => (
+              <button
+                key={c.key}
+                type="button"
+                role="tab"
+                aria-selected={c.key === activeTab}
+                className={`master-tab${c.key === activeTab ? ' active' : ''}`}
+                onClick={() => selectCategory(c.key)}
+              >
+                {tabLabel(c)}
+              </button>
+            ))}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showingUsers}
+              className={`master-tab master-tab-users${showingUsers ? ' active' : ''}`}
+              onClick={() => selectCategory(USERS_TAB)}
+            >
+              Users
+            </button>
+            {isSuperadmin && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={showingNotify}
+                className={`master-tab${showingNotify ? ' active' : ''}`}
+                onClick={() => selectCategory(NOTIFY_TAB)}
+              >
+                Notifications
+              </button>
+            )}
           </div>
-        ) : (
+
+          {showingNotify ? <NotificationsPanel /> : showingUsers ? <UsersPanel /> : (
           <>
-            <div className="master-tabs" role="tablist">
-              {tabCategories.map((c) => (
+          {family.length > 1 && (
+            <div className="master-sublists" role="tablist" aria-label={`${tabLabel(family[0])} lists`}>
+              {family.map((c) => (
                 <button
                   key={c.key}
                   type="button"
                   role="tab"
-                  aria-selected={c.key === activeTab}
-                  className={`master-tab${c.key === activeTab ? ' active' : ''}`}
+                  aria-selected={c.key === active}
+                  className={`master-sublist${c.key === active ? ' active' : ''}`}
                   onClick={() => selectCategory(c.key)}
                 >
-                  {tabLabel(c)}
+                  {subLabel(c)}
                 </button>
               ))}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={showingUsers}
-                className={`master-tab master-tab-users${showingUsers ? ' active' : ''}`}
-                onClick={() => selectCategory(USERS_TAB)}
-              >
-                Users
-              </button>
-              {isSuperadmin && (
+            </div>
+          )}
+          {isTypes && (
+            <div className="master-sublists" role="tablist" aria-label="Type lists">
+              {TYPE_VIEWS.map((v) => (
                 <button
+                  key={v.key}
                   type="button"
                   role="tab"
-                  aria-selected={showingNotify}
-                  className={`master-tab${showingNotify ? ' active' : ''}`}
-                  onClick={() => selectCategory(NOTIFY_TAB)}
+                  aria-selected={v.key === view.key}
+                  className={`master-sublist${v.key === view.key ? ' active' : ''}`}
+                  onClick={() => { setTypeView(v.key); setFilter(EMPTY_FILTER); }}
                 >
-                  Notifications
+                  {v.label}
                 </button>
-              )}
+              ))}
             </div>
+          )}
+          {isTypes && (
+            <p className="master-type-note">
+              A type cannot be edited once added. To change one, delete it and add it again — a
+              type still used by records cannot be deleted, so retire it and add the new one.
+              {showShared && ' Shared and Restock threshold can be changed here at any time.'}
+              {isSuperadmin
+                ? ' As superadmin you can change a type’s abbreviation with the pencil (IDs already given keep theirs).'
+                : ' Only a superadmin can change a type’s abbreviation.'}
+            </p>
+          )}
+          <FieldFilterBar
+            key={isTypes ? `${active}-${view.key}` : active}
+            fields={filterFields}
+            value={filter}
+            onChange={setFilter}
+            allPlaceholder={`Search ${isTypes ? `${view.one.toLowerCase()} types` : (spec?.plural?.toLowerCase() || 'values')}…`}
+          >
+            <span className="master-meta">
+              {searching && `${shown.length.toLocaleString('en-IN')} of ${listRows.length.toLocaleString('en-IN')} — `}
+              {activeCount.toLocaleString('en-IN')} active
+              {retiredCount > 0 && `, ${retiredCount.toLocaleString('en-IN')} retired`}
+            </span>
+            <div className="master-toolbar-actions">
+              <button type="button" className="btn-secondary master-create-btn" onClick={() => setBulkOpen(true)}>
+                <ListPlus size={14} /> Bulk Add
+              </button>
+              <button type="button" className="btn-primary master-create-btn" onClick={openCreate}>
+                <Plus size={14} /> New {listLabel}
+              </button>
+            </div>
+          </FieldFilterBar>
 
-            {showingNotify ? <NotificationsPanel /> : showingUsers ? <UsersPanel /> : (
-              <>
-                {family.length > 1 && (
-                  <div className="master-sublists" role="tablist" aria-label={`${tabLabel(family[0])} lists`}>
-                    {family.map((c) => (
-                      <button
-                        key={c.key}
-                        type="button"
-                        role="tab"
-                        aria-selected={c.key === active}
-                        className={`master-sublist${c.key === active ? ' active' : ''}`}
-                        onClick={() => selectCategory(c.key)}
-                      >
-                        {subLabel(c)}
+          <div className="data-table-wrap master-table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>{listLabel}</th>
+                  {isTypes && (
+                    <th title="Starts the ID of every new asset or peripheral of this type, e.g. LAP_00001">
+                      Abbreviation
+                    </th>
+                  )}
+                  <th>Description</th>
+                  {showShared && <th>Shared</th>}
+                  {showShared && (
+                    <th title="Alert when this many or fewer are In Stock (Notifications tab: Peripheral stock is running low)">
+                      Restock threshold
+                    </th>
+                  )}
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading && (
+                  <tr><td className="table-empty" colSpan={colCount}>Loading&hellip;</td></tr>
+                )}
+                {!loading && listRows.length === 0 && (
+                  <tr><td className="table-empty" colSpan={colCount}>No values yet.</td></tr>
+                )}
+                {!loading && listRows.length > 0 && shown.length === 0 && (
+                  <tr>
+                    <td className="table-empty" colSpan={colCount}>
+                      Nothing matches {filter.query.trim()
+                        ? <>&ldquo;{filter.query.trim()}&rdquo;</> : 'these filters'}.{' '}
+                      <button type="button" className="users-empty-clear" onClick={() => setFilter(EMPTY_FILTER)}>
+                        Clear the filters
                       </button>
-                    ))}
-                  </div>
+                    </td>
+                  </tr>
                 )}
-                {isTypes && (
-                  <div className="master-sublists" role="tablist" aria-label="Type lists">
-                    {TYPE_VIEWS.map((v) => (
+                {!loading && shown.map((row) => (
+                  <tr key={row.id} className={row.isActive ? undefined : 'row-retired'}>
+                    <td>
+                      {row.name}
+                      {isTypes && (!row.usedFor || row.usedFor === 'both') && (
+                        <span className="master-both-tag" title={`Offered for ${view.other} too`}>
+                          also {view.other}
+                        </span>
+                      )}
+                    </td>
+                    {isTypes && (
+                      <td>
+                        {row.code
+                          ? <span className="serial-mono" title={`New IDs: ${row.code}_00001, ${row.code}_00002 …`}>{row.code}</span>
+                          : <span className="cell-empty">&mdash;</span>}
+                      </td>
+                    )}
+                    <td className="master-desc">{row.description || ''}</td>
+                    {showShared && (
+                      <td>
+                        <label className="master-shared" title={row.isShared
+                          ? `A ${row.name} can be linked to several assets at once.`
+                          : `A ${row.name} belongs to one asset at a time — linking it `
+                            + 'to another moves it.'}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(row.isShared)}
+                            disabled={busyId === row.id}
+                            onChange={() => toggleShared(row)}
+                          />
+                          <span>{row.isShared ? 'Several assets' : 'One at a time'}</span>
+                        </label>
+                      </td>
+                    )}
+                    {showShared && (
+                      <td>
+                        <ThresholdCell row={row} busy={busyId === row.id} onSave={saveThreshold} />
+                      </td>
+                    )}
+                    <td className="actions-cell">
+                      {isTypes && isSuperadmin && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          disabled={busyId === row.id}
+                          title="Change the abbreviation (superadmin)"
+                          aria-label={`Change the abbreviation of ${row.name}`}
+                          onClick={() => setRecoding(row)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      )}
+                      {!isTypes && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title="Edit"
+                          aria-label="Edit"
+                          onClick={() => openEdit(row)}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                      )}
                       <button
-                        key={v.key}
                         type="button"
-                        role="tab"
-                        aria-selected={v.key === view.key}
-                        className={`master-sublist${v.key === view.key ? ' active' : ''}`}
-                        onClick={() => { setTypeView(v.key); setFilter(EMPTY_FILTER); }}
+                        className="icon-btn"
+                        disabled={busyId === row.id}
+                        title={row.isActive ? 'Retire — hide from the asset form' : 'Reactivate'}
+                        aria-label={row.isActive ? 'Retire' : 'Reactivate'}
+                        onClick={() => toggleActive(row)}
                       >
-                        {v.label}
+                        {row.isActive ? <EyeOff size={13} /> : <Eye size={13} />}
                       </button>
-                    ))}
-                  </div>
-                )}
-                {isTypes && (
-                  <p className="master-type-note">
-                    A type cannot be edited once added. To change one, delete it and add it again — a
-                    type still used by records cannot be deleted, so retire it and add the new one.
-                    {showShared && ' Shared and Restock threshold can be changed here at any time.'}
-                    {isSuperadmin
-                      ? ' As superadmin you can change a type’s abbreviation with the pencil (IDs already given keep theirs).'
-                      : ' Only a superadmin can change a type’s abbreviation.'}
-                  </p>
-                )}
-                <FieldFilterBar
-                  key={isTypes ? `${active}-${view.key}` : active}
-                  fields={filterFields}
-                  value={filter}
-                  onChange={setFilter}
-                  allPlaceholder={`Search ${isTypes ? `${view.one.toLowerCase()} types` : (spec?.plural?.toLowerCase() || 'values')}…`}
-                >
-                  <span className="master-meta">
-                    {searching && `${shown.length.toLocaleString('en-IN')} of ${listRows.length.toLocaleString('en-IN')} — `}
-                    {activeCount.toLocaleString('en-IN')} active
-                    {retiredCount > 0 && `, ${retiredCount.toLocaleString('en-IN')} retired`}
-                  </span>
-                  <div className="master-toolbar-actions">
-                    <button type="button" className="btn-secondary master-create-btn" onClick={() => setBulkOpen(true)}>
-                      <ListPlus size={14} /> Bulk Add
-                    </button>
-                    <button type="button" className="btn-primary master-create-btn" onClick={openCreate}>
-                      <Plus size={14} /> New {listLabel}
-                    </button>
-                  </div>
-                </FieldFilterBar>
-
-                <div className="data-table-wrap master-table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>{listLabel}</th>
-                        {isTypes && (
-                          <th title="Starts the ID of every new asset or peripheral of this type, e.g. LAP_00001">
-                            Abbreviation
-                          </th>
-                        )}
-                        <th>Description</th>
-                        {showShared && <th>Shared</th>}
-                        {showShared && (
-                          <th title="Alert when this many or fewer are In Stock (Notifications tab: Peripheral stock is running low)">
-                            Restock threshold
-                          </th>
-                        )}
-                        <th>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {loading && (
-                        <tr><td className="table-empty" colSpan={colCount}>Loading&hellip;</td></tr>
+                      {isSuperadmin && (
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-danger"
+                          disabled={busyId === row.id || (row.inUse || 0) > 0}
+                          title={(row.inUse || 0) > 0
+                            ? `Used by ${row.inUse} asset(s) — retire it instead of deleting`
+                            : 'Delete'}
+                          aria-label="Delete"
+                          onClick={() => handleDelete(row)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
                       )}
-                      {!loading && listRows.length === 0 && (
-                        <tr><td className="table-empty" colSpan={colCount}>No values yet.</td></tr>
-                      )}
-                      {!loading && listRows.length > 0 && shown.length === 0 && (
-                        <tr>
-                          <td className="table-empty" colSpan={colCount}>
-                            Nothing matches {filter.query.trim()
-                              ? <>&ldquo;{filter.query.trim()}&rdquo;</> : 'these filters'}.{' '}
-                            <button type="button" className="users-empty-clear" onClick={() => setFilter(EMPTY_FILTER)}>
-                              Clear the filters
-                            </button>
-                          </td>
-                        </tr>
-                      )}
-                      {!loading && shown.map((row) => (
-                        <tr key={row.id} className={row.isActive ? undefined : 'row-retired'}>
-                          <td>
-                            {row.name}
-                            {isTypes && (!row.usedFor || row.usedFor === 'both') && (
-                              <span className="master-both-tag" title={`Offered for ${view.other} too`}>
-                                also {view.other}
-                              </span>
-                            )}
-                          </td>
-                          {isTypes && (
-                            <td>
-                              {row.code
-                                ? <span className="serial-mono" title={`New IDs: ${row.code}_00001, ${row.code}_00002 …`}>{row.code}</span>
-                                : <span className="cell-empty">&mdash;</span>}
-                            </td>
-                          )}
-                          <td className="master-desc">{row.description || ''}</td>
-                          {showShared && (
-                            <td>
-                              <label className="master-shared" title={row.isShared
-                                ? `A ${row.name} can be linked to several assets at once.`
-                                : `A ${row.name} belongs to one asset at a time — linking it `
-                                + 'to another moves it.'}>
-                                <input
-                                  type="checkbox"
-                                  checked={Boolean(row.isShared)}
-                                  disabled={busyId === row.id}
-                                  onChange={() => toggleShared(row)}
-                                />
-                                <span>{row.isShared ? 'Several assets' : 'One at a time'}</span>
-                              </label>
-                            </td>
-                          )}
-                          {showShared && (
-                            <td>
-                              <ThresholdCell row={row} busy={busyId === row.id} onSave={saveThreshold} />
-                            </td>
-                          )}
-                          <td className="actions-cell">
-                            {isTypes && isSuperadmin && (
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                disabled={busyId === row.id}
-                                title="Change the abbreviation (superadmin)"
-                                aria-label={`Change the abbreviation of ${row.name}`}
-                                onClick={() => setRecoding(row)}
-                              >
-                                <Pencil size={13} />
-                              </button>
-                            )}
-                            {!isTypes && (
-                              <button
-                                type="button"
-                                className="icon-btn"
-                                title="Edit"
-                                aria-label="Edit"
-                                onClick={() => openEdit(row)}
-                              >
-                                <Pencil size={13} />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              disabled={busyId === row.id}
-                              title={row.isActive ? 'Retire — hide from the asset form' : 'Reactivate'}
-                              aria-label={row.isActive ? 'Retire' : 'Reactivate'}
-                              onClick={() => toggleActive(row)}
-                            >
-                              {row.isActive ? <EyeOff size={13} /> : <Eye size={13} />}
-                            </button>
-                            {isSuperadmin && (
-                              <button
-                                type="button"
-                                className="icon-btn icon-btn-danger"
-                                disabled={busyId === row.id || (row.inUse || 0) > 0}
-                                title={(row.inUse || 0) > 0
-                                  ? `Used by ${row.inUse} asset(s) — retire it instead of deleting`
-                                  : 'Delete'}
-                                aria-label="Delete"
-                                onClick={() => handleDelete(row)}
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           </>
-        )}
+          )}
+        </>
+      )}
 
-        {deletingAll && (
-          <DeleteMasterDataModal
-            onClose={() => setDeletingAll(false)}
-            onDone={async (message) => {
-              setDeletingAll(false);
-              setBanner({ text: message, kind: 'success', sticky: true });
-              await refreshAll();
-            }}
-          />
-        )}
+      {deletingAll && (
+        <DeleteMasterDataModal
+          onClose={() => setDeletingAll(false)}
+          onDone={async (message) => {
+            setDeletingAll(false);
+            setBanner({ text: message, kind: 'success', sticky: true });
+            await refreshAll();
+          }}
+        />
+      )}
 
-        {recoding && (
-          <AbbreviationModal
-            row={recoding}
-            onClose={() => setRecoding(null)}
-            onSaved={async (message) => {
-              setRecoding(null);
-              setBanner({ text: message, kind: 'success' });
-              await refreshAll();
-            }}
-          />
-        )}
+      {recoding && (
+        <AbbreviationModal
+          row={recoding}
+          onClose={() => setRecoding(null)}
+          onSaved={async (message) => {
+            setRecoding(null);
+            setBanner({ text: message, kind: 'success' });
+            await refreshAll();
+          }}
+        />
+      )}
 
-        {modalOpen && spec && (
-          <MasterOptionModal
-            category={spec.key}
-            label={listLabel}
-            option={isTypes ? null : modalOption}
-            typeView={isTypes ? view : null}
-            onClose={() => { setModalOpen(false); setModalOption(null); }}
-            onSaved={handleSaved}
-          />
-        )}
+      {modalOpen && spec && (
+        <MasterOptionModal
+          category={spec.key}
+          label={listLabel}
+          option={isTypes ? null : modalOption}
+          typeView={isTypes ? view : null}
+          onClose={() => { setModalOpen(false); setModalOption(null); }}
+          onSaved={handleSaved}
+        />
+      )}
 
-        {bulkOpen && spec && (
-          <MasterBulkAdd
-            category={spec.key}
-            label={listLabel}
-            plural={isTypes ? `${view.one} Types` : spec.plural}
-            extra={isTypes ? { usedFor: view.key } : null}
-            existingNames={existingNames}
-            onClose={() => setBulkOpen(false)}
-            onDone={handleBulkDone}
-          />
-        )}
+      {bulkOpen && spec && (
+        <MasterBulkAdd
+          category={spec.key}
+          label={listLabel}
+          plural={isTypes ? `${view.one} Types` : spec.plural}
+          extra={isTypes ? { usedFor: view.key } : null}
+          existingNames={existingNames}
+          onClose={() => setBulkOpen(false)}
+          onDone={handleBulkDone}
+        />
+      )}
 
-        {uploadOpen && (
-          <MasterWorkbookUpload
-            categories={categories}
-            onClose={() => setUploadOpen(false)}
-            onDone={handleAllDone}
-          />
-        )}
+      {uploadOpen && (
+        <MasterWorkbookUpload
+          categories={categories}
+          onClose={() => setUploadOpen(false)}
+          onDone={handleAllDone}
+        />
+      )}
 
       </div>
     </div>

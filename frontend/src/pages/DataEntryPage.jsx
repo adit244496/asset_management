@@ -21,7 +21,7 @@ const cloneHint = (registerKey) => 'Every field is filled in from it and can be 
   + 'what is different for this one'
   + (registerKey === SOFTWARE ? '.'
     : ' (its Srl No. and SAP ID must be its own)'
-    + (registerKey === ASSET ? ', and link its own peripherals.' : '.'));
+      + (registerKey === ASSET ? ', and link its own peripherals.' : '.'));
 
 // A new software with the Software Name and Serial Number of expired ones:
 // renew one of them (it is overwritten once this entry is verified), or add
@@ -222,18 +222,18 @@ const DataEntryPage = () => {
           + `saved as ${created.assetId}.`
           + (created.renewsAssetId
             ? ` It renews expired ${created.renewsAssetId}: once it is verified, ${created.renewsAssetId} `
-            + `is overwritten with these details (keeping its Software ID) and ${created.assetId} goes.`
+              + `is overwritten with these details (keeping its Software ID) and ${created.assetId} goes.`
             : '')
           + (created.verification === 'pending'
             ? (isSuperadmin
               ? ' It is waiting in Verification, and joins the register once it is verified '
-              + '— as superadmin you can verify it yourself there.'
+                + '— as superadmin you can verify it yourself there.'
               : ' It is waiting in Verification, and joins the register once another verifier '
-              + 'has checked it. If it is sent back, correct it there and it is resubmitted.')
+                + 'has checked it. If it is sent back, correct it there and it is resubmitted.')
             : '')
           + (created.linkedPeripheralsText
             ? ` Linked ${created.linkedPeripherals.length} peripheral(s): `
-            + `${created.linkedPeripheralsText}.`
+              + `${created.linkedPeripheralsText}.`
             : '')
           + (created.linkWarning ? ` ${created.linkWarning}` : '')
           + (clone ? ` The form is filled in from ${created.assetId} for the next one. ${cloneHint(formRegister)}` : ''),
@@ -287,6 +287,7 @@ const DataEntryPage = () => {
               onChange={handleChange}
               idPrefix="entry"
               register={formRegister}
+              entering
               linked={linked}
               onLinkChange={isAssets ? setLinked : null}
               linkDisabled={saving}

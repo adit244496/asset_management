@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import api, { TOKEN_KEY } from '../api';
 import { TOPIC, useLiveEvent } from '../lib/live';
 import * as roles from '../lib/roles';
+import { resetSecretAccess } from '../lib/serialAccess';
 
 const AuthContext = createContext(null);
 
@@ -22,13 +23,20 @@ export function AuthProvider({ children }) {
     api.get('/auth/me')
       .then((res) => { if (!cancelled) setUser(res.data); })
       .catch(() => {
-        try { localStorage.removeItem(TOKEN_KEY); } catch { }
+        try { localStorage.removeItem(TOKEN_KEY); } catch {  }
         if (!cancelled) setUser(null);
       })
       .finally(() => { if (!cancelled) setBootstrapping(false); });
 
     return () => { cancelled = true; };
   }, []);
+
+  // Someone else signed in (or nobody now): ask again what this account may
+  // see -- hidden keys' eye buttons and the asset Price column.
+  const userId = user?.id || null;
+  useEffect(() => {
+    resetSecretAccess({ reload: Boolean(userId) });
+  }, [userId]);
 
   useEffect(() => {
     const onUnauthorized = () => setUser(null);
@@ -44,24 +52,24 @@ export function AuthProvider({ children }) {
       .then((res) => {
         setUser((prev) => (prev && JSON.stringify(prev) !== JSON.stringify(res.data) ? res.data : prev));
       })
-      .catch(() => { });
+      .catch(() => {  });
   });
 
   const setSession = useCallback((accessToken, loggedIn) => {
-    try { localStorage.setItem(TOKEN_KEY, accessToken); } catch { }
+    try { localStorage.setItem(TOKEN_KEY, accessToken); } catch {  }
     setUser(loggedIn);
   }, []);
 
   const login = useCallback(async (username, password) => {
     const res = await api.post('/auth/login', { username, password });
     const { accessToken, user: loggedIn } = res.data;
-    try { localStorage.setItem(TOKEN_KEY, accessToken); } catch { }
+    try { localStorage.setItem(TOKEN_KEY, accessToken); } catch {  }
     setUser(loggedIn);
     return loggedIn;
   }, []);
 
   const logout = useCallback(() => {
-    try { localStorage.removeItem(TOKEN_KEY); } catch { }
+    try { localStorage.removeItem(TOKEN_KEY); } catch {  }
     setUser(null);
   }, []);
 

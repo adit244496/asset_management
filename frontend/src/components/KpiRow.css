@@ -26,6 +26,25 @@
   border-color: var(--border-strong);
 }
 
+/* A tile that opens its records in the Report: a button that looks the same. */
+button.kpi-tile-link {
+  width: 100%;
+  margin: 0;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+button.kpi-tile-link:hover {
+  border-color: var(--accent);
+}
+
+button.kpi-tile-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .kpi-label {
   font-size: 11px;
   font-weight: 600;
@@ -113,15 +132,8 @@
 }
 
 @keyframes kpi-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @media (max-width: 640px) and (prefers-reduced-motion: reduce) {
@@ -129,7 +141,6 @@
     animation: none;
   }
 }
-
 /* Phones: three compact tiles per row. */
 @media (max-width: 640px) {
   .kpi-row {

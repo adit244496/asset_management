@@ -61,7 +61,11 @@ const BreakdownModal = ({ title, breakdown, onClose }) => {
   );
 };
 
-const ChartCard = ({ title, config, breakdown, headline, note, legend, className = '' }) => {
+// `actions`: controls on the note's line (e.g. a toggle); `empty`: a message
+// shown instead of the chart (nothing to plot).
+const ChartCard = ({
+  title, config, breakdown, headline, note, legend, actions, empty, className = '',
+}) => {
   const canvasRef = useRef(null);
   const [open, setOpen] = useState(false);
   useChart(canvasRef, config);
@@ -105,10 +109,15 @@ const ChartCard = ({ title, config, breakdown, headline, note, legend, className
           </button>
         )}
       </div>
-      {note && <div className="chart-note">{note}</div>}
+      {actions ? (
+        <div className="chart-sub">
+          <div className="chart-note">{note}</div>
+          {actions}
+        </div>
+      ) : (note && <div className="chart-note">{note}</div>)}
 
       <div className="chart-canvas-wrap">
-        <canvas ref={canvasRef} />
+        {empty ? <div className="chart-empty">{empty}</div> : <canvas ref={canvasRef} />}
       </div>
 
       {open && (
