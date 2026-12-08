@@ -196,3 +196,124 @@
 .sample-note code {
   font-size: 11px;
 }
+
+/* Bulk Upload: Add new records / Update existing records (superadmin). */
+.bulk-mode {
+  display: inline-flex;
+  gap: 2px;
+  margin: 0 0 12px;
+  padding: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.bulk-mode button {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.bulk-mode button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.bulk-update-intro {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.drop-zone.is-busy {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.bulk-update-preview {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.bulk-update-summary {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.bulk-update-bad {
+  color: var(--danger, #dc2626);
+  font-weight: 600;
+}
+
+.bulk-update-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.bulk-update-list > li {
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+
+.bulk-update-record {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.bulk-update-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding-left: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.bulk-update-cell {
+  min-width: 3.4em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+
+.bulk-update-field {
+  font-weight: 600;
+}
+
+.bulk-update-old {
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+
+.bulk-update-new {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.bulk-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.bulk-update-blank {
+  font-style: italic;
+  opacity: 0.7;
+}

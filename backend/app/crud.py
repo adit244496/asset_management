@@ -11,7 +11,7 @@ from app import registers, roles, secret_serials
 from app.datefmt import ist_day_start_utc, to_ist, today_ist
 from app.masters import MASTER_SPECS, MASTERS, MasterSpec, specs_for
 from app.models import (
-    ActivityLog, Asset, AssetEvent, AssetType, Counter, Make, Peripheral,
+    ActivityLog, Asset, AssetEvent, AssetType, Counter, Make, PendingUpdate, Peripheral,
     PeripheralLink, User,
 )
 from app.registers import ASSETS, Register
@@ -87,6 +87,7 @@ FIELD_LABELS = {
     "movedFrom": "Moved from",
     "renewal": "Renewed with",
     "renewalReminder": "Daily renewal reminder",
+    "uploadUpdate": "Update from an upload",
     "scrapLinkedPeripherals": "Also scrap the linked peripherals",
     "scrapSharedPeripherals": "Also scrap shared peripherals (taken off their other assets)",
 }
@@ -1744,6 +1745,296 @@ def update_asset(db: Session, asset, data: dict[str, Any], username: str,
     return asset
 
 
+# ---- Update existing records from an uploaded register (superadmin) --------
+
+# Assets and peripherals: fields with a workflow of their own (hand-over,
+# stock, sale approval, untagging) -- changed with Edit, not by an upload.
+BULK_UPDATE_WORKFLOW_KEYS = ("status", "user", "email", "assignedDate")
+_BLANK_CELLS = {"", "-", "—", "–"}
+
+
+def bulk_update_keys(register: Register) -> list[str]:
+    """The fields an update upload may fill in or change."""
+    skip = set(SERVER_ASSIGNED_KEYS) | {"assetId"}
+    if register is not registers.SOFTWARES:
+        skip |= set(BULK_UPDATE_WORKFLOW_KEYS)
+    return [k for k in fields_for(register) if k not in skip]
+
+
+def _cell_text(value: Any) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def _bulk_same(key: str, old: Any, new: str, mastered: set[str]) -> bool:
+    """Whether an uploaded cell says the same as what is saved."""
+    old_text = _cell_text(old)
+    if key == "price":
+        return (clean_price(new) or new) == old_text
+    if key == "quantity":
+        q = new.split(".")[0] if _QUANTITY_RE.match(new) else new
+        return q == old_text
+    if key == "srl":
+        return new.upper() == old_text.upper()
+    if key in mastered:
+        return new.lower() == old_text.lower()
+    return new == old_text
+
+
+def plan_bulk_update(db: Session, register: Register, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """An uploaded copy of the register, matched to the saved records by ID
+    (Asset / Peripheral / Software ID). Only filled-in cells that differ are
+    taken -- a blank cell never clears anything. Each row is checked as Edit
+    checks it; a row with a problem is left out whole.
+
+    `rows` = [{"row": index in the file, "data": {field: value}}]. Returns
+    {"updates": [{row, id, assetId, changes: {field: new}, shown: [...]}],
+     "problems": [{row, assetId, reason}],
+     "notHere": [{row, assetId, field, label, old, new}]  (workflow fields),
+     "unchanged": rows with nothing to change}."""
+    from app import approvals
+    keys = bulk_update_keys(register)
+    workflow = [k for k in BULK_UPDATE_WORKFLOW_KEYS if k in fields_for(register)] \
+        if register is not registers.SOFTWARES else []
+    mastered = {spec.row_key for spec in specs_for(register.key)}
+    secret = set(secret_serials.secret_fields(register.key))
+    records = {(r.asset_id or "").strip().upper(): r
+               for r in db.execute(select(register.model)).scalars().all() if r.asset_id}
+    waiting = approvals.pending_map(db, register)
+    queued = set(db.execute(select(PendingUpdate.record_id)
+                            .where(PendingUpdate.register == register.key)).scalars().all())
+    id_label = field_label("assetId", register) if register is not registers.PERIPHERALS else "Peripheral ID"
+    seen: dict[str, int] = {}
+    out: dict[str, Any] = {"updates": [], "problems": [], "notHere": [], "unchanged": 0}
+
+    for entry in rows:
+        index = int(entry.get("row") or 0)
+        data = dict(entry.get("data") or {})
+        wanted_id = _cell_text(data.get("assetId")).upper()
+        problem = lambda reason, aid=wanted_id, **more: out["problems"].append(  # noqa: E731
+            {"row": index, "assetId": aid, "reason": reason, **more})
+        if not wanted_id:
+            problem(f"no {id_label} -- each row is matched to its record by it")
+            continue
+        item = records.get(wanted_id)
+        if item is None:
+            problem(f"no {register.noun} has the {id_label} {wanted_id}")
+            continue
+        if wanted_id in seen:
+            # (otherRow: said as a row number by the upload screen)
+            problem(f"{wanted_id} is also on an earlier row of this file", otherRow=seen[wanted_id])
+            continue
+        seen[wanted_id] = index
+        if item.is_deleted:
+            problem(f"{item.asset_id} is scrapped / deleted -- restore it first")
+            continue
+        if item.verification != VERIFIED:
+            problem(f"{item.asset_id} is waiting in Verification -- correct it there")
+            continue
+        if item.id in waiting:
+            problem(f"{item.asset_id} is waiting for the IT head's approval")
+            continue
+        if item.id in queued:
+            problem(f"{item.asset_id} already has updates waiting in Verification -- approve or "
+                    "reject those first")
+            continue
+
+        secret_serials.drop_mask(data, register.key)  # (XXXX: the hidden value, unchanged)
+        attrs = attrs_of(item)
+        changes: dict[str, Any] = {}
+        before: dict[str, str] = {}
+        shown: list[dict[str, Any]] = []
+        for key in keys + workflow:
+            if key not in data or key not in attrs:
+                continue
+            new = _cell_text(data.get(key))
+            if new in _BLANK_CELLS:
+                continue  # a blank cell keeps what is saved
+            old = getattr(item, attrs[key], None)
+            if _bulk_same(key, old, new, mastered):
+                continue
+            hidden = key in secret
+            line = {"field": key, "label": field_label(key, register),
+                    "old": (secret_serials.MASK if old else "") if hidden else _cell_text(old),
+                    "new": "(new value, hidden)" if hidden else new}
+            if key in workflow:
+                out["notHere"].append({"row": index, "assetId": item.asset_id, **line})
+                continue
+            changes[key] = new
+            before[key] = _cell_text(old)
+            shown.append(line)
+        if not changes:
+            out["unchanged"] += 1
+            continue
+
+        errors = validate_asset_fields(changes, partial=True, register=register,
+                                       current_status=item.status, current=item)
+        taken = duplicate_srl_error(db, changes, item)
+        if taken:
+            errors.append(taken)
+        wrong_type = type_use_error(db, register, changes, item)
+        if wrong_type:
+            errors.append(wrong_type)
+        if errors:
+            problem("; ".join(errors), item.asset_id)
+            continue
+        out["updates"].append({"row": index, "id": item.id, "assetId": item.asset_id,
+                               "changes": changes, "before": before, "shown": shown})
+    return out
+
+
+def submit_bulk_update(db: Session, register: Register, rows: list[dict[str, Any]],
+                       username: str, file_name: str = "") -> dict[str, Any]:
+    """Plan the upload again (nothing stale) and put each record's changes in
+    Verification -- nothing is saved to the register until a verifier
+    approves them (approve_pending_updates)."""
+    plan = plan_bulk_update(db, register, rows)
+    for upd in plan["updates"]:
+        db.add(PendingUpdate(
+            register=register.key, record_id=upd["id"], asset_number=upd["assetId"],
+            changes=json.dumps({k: {"old": upd["before"].get(k, ""), "new": v}
+                                for k, v in upd["changes"].items()}),
+            file_name=(file_name or None), submitted_by=username,
+        ))
+    db.commit()
+    plan["submitted"] = len(plan["updates"])
+    plan["changed"] = sum(len(u["changes"]) for u in plan["updates"])
+    return plan
+
+
+def update_waiting(db: Session, item) -> bool:
+    """Whether an uploaded update of this record waits in Verification (the
+    record cannot be edited until it is approved or rejected)."""
+    return db.execute(select(func.count()).select_from(PendingUpdate).where(
+        PendingUpdate.record_id == item.id, PendingUpdate.register == registers.of(item).key,
+    )).scalar_one() > 0
+
+
+def waiting_updates_map(db: Session, register: Register) -> dict[str, dict[str, Any]]:
+    """{record id: {"submittedBy", "fields"}} -- records with an uploaded update waiting."""
+    return {pu.record_id: {"submittedBy": pu.submitted_by, "fields": len(_pending_changes(pu))}
+            for pu in db.execute(select(PendingUpdate)
+                                 .where(PendingUpdate.register == register.key)).scalars().all()}
+
+
+def update_waiting_error(item) -> str:
+    return (f"{item.asset_id} has updates from an upload waiting in Verification -- approve or "
+            "reject them first.")
+
+
+def list_pending_updates(db: Session) -> list:
+    return list(db.execute(select(PendingUpdate).order_by(PendingUpdate.submitted_at,
+                                                          PendingUpdate.asset_number)).scalars().all())
+
+
+def count_pending_updates(db: Session) -> int:
+    return int(db.execute(select(func.count()).select_from(PendingUpdate)).scalar_one())
+
+
+def _pending_changes(pu) -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads(pu.changes or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def pending_update_dict(db: Session, pu, viewer) -> dict[str, Any]:
+    """A waiting update as Verification shows it: each field's value now and
+    the value to be saved. A hidden value (an asset's price or Windows key, a
+    software's serial) is shown only to whoever may see it."""
+    reg = registers.by_key(pu.register) or ASSETS
+    item = db.get(reg.model, pu.record_id)
+    attrs = attrs_of(reg.model)
+    secret = set(secret_serials.secret_fields(reg.key))
+    fields = []
+    for key, change in _pending_changes(pu).items():
+        current = _cell_text(getattr(item, attrs[key], None)) if item is not None and key in attrs else ""
+        new = _cell_text((change or {}).get("new"))
+        hidden = key in secret and not secret_serials.can_reveal_field(db, viewer, reg.key, key)
+        fields.append({
+            "field": key, "label": field_label(key, reg),
+            "current": (secret_serials.MASK if current else "") if hidden else current,
+            "new": "(hidden)" if hidden else new,
+            "hidden": hidden,
+            # The saved value changed after the upload (e.g. a transfer).
+            "changedSince": current != _cell_text((change or {}).get("old")),
+        })
+    return {
+        "id": pu.id, "register": reg.key, "recordId": pu.record_id,
+        "assetId": pu.asset_number or (item.asset_id if item is not None else None),
+        "name": (item.asset_tag or item.model) if item is not None else None,
+        "type": getattr(item, "type", None) if item is not None else None,
+        "missing": item is None or bool(item.is_deleted),
+        "fileName": pu.file_name, "submittedBy": pu.submitted_by,
+        "submittedAt": pu.submitted_at.isoformat() if pu.submitted_at else None,
+        "fields": fields,
+    }
+
+
+def approve_pending_updates(db: Session, ids: list[str], username: str) -> dict[str, Any]:
+    """Apply the chosen waiting updates to their records (checked again as
+    Edit checks them). The changes are recorded in each record's History,
+    with who uploaded them, and the approval with who approved it."""
+    out: dict[str, Any] = {"approved": [], "changed": 0, "errors": [], "gone": []}
+    for pu_id in dict.fromkeys(str(i) for i in ids or []):
+        pu = db.get(PendingUpdate, pu_id)
+        if pu is None:
+            continue
+        reg = registers.by_key(pu.register) or ASSETS
+        item = db.get(reg.model, pu.record_id)
+        if item is None or item.is_deleted:
+            out["gone"].append(pu.asset_number)
+            db.delete(pu)
+            db.commit()
+            continue
+        attrs = attrs_of(item)
+        mastered = {spec.row_key for spec in specs_for(reg.key)}
+        changes = {k: _cell_text(v.get("new")) for k, v in _pending_changes(pu).items()
+                   if isinstance(v, dict) and k in attrs
+                   and not _bulk_same(k, getattr(item, attrs[k], None), _cell_text(v.get("new")), mastered)}
+        errors = validate_asset_fields(changes, partial=True, register=reg,
+                                       current_status=item.status, current=item) if changes else []
+        taken = duplicate_srl_error(db, changes, item) if changes else None
+        if taken:
+            errors.append(taken)
+        wrong_type = type_use_error(db, reg, changes, item) if changes else None
+        if wrong_type:
+            errors.append(wrong_type)
+        if errors:
+            out["errors"].append({"id": pu.id, "assetId": item.asset_id, "reason": "; ".join(errors)})
+            continue
+        uploader = pu.submitted_by or username
+        if changes:
+            update_asset(db, item, dict(changes), uploader)
+        record_event(db, item, EVENT_VERIFIED, username, field="uploadUpdate", old_value=None,
+                     new_value=(f"approved {len(changes)} change(s) uploaded by {uploader}"
+                                + (f" ({pu.file_name})" if pu.file_name else "")))
+        db.delete(pu)
+        db.commit()
+        out["approved"].append(item.asset_id)
+        out["changed"] += len(changes)
+    return out
+
+
+def reject_pending_updates(db: Session, ids: list[str], username: str, reason: str) -> list[str]:
+    """Discard the chosen waiting updates: the records stay as they are."""
+    rejected = []
+    for pu_id in dict.fromkeys(str(i) for i in ids or []):
+        pu = db.get(PendingUpdate, pu_id)
+        if pu is None:
+            continue
+        reg = registers.by_key(pu.register) or ASSETS
+        item = db.get(reg.model, pu.record_id)
+        if item is not None:
+            record_event(db, item, EVENT_REJECTED, username, field="uploadUpdate", old_value=None,
+                         new_value=(f"rejected {len(_pending_changes(pu))} change(s) uploaded by "
+                                    f"{pu.submitted_by or 'someone'}: {reason}")[:2000])
+        rejected.append(pu.asset_number)
+        db.delete(pu)
+    db.commit()
+    return rejected
+
+
 def in_stock_status(db: Session) -> str:
     """The status list's In Stock value, as spelled there."""
     for row in list_master(db, MASTERS["status"]):
@@ -2278,6 +2569,93 @@ def link_peripherals(
             "fromStock": from_stock}
 
 
+_LINK_SPLIT = re.compile(r"[,;\n]+")
+
+
+def split_linked_text(text: Any) -> list[str]:
+    """The Linked Peripherals cell of an asset upload (as the backup and the
+    Report write it: each peripheral's serial number, or its Peripheral ID
+    when it has none, comma-separated)."""
+    out = []
+    for part in _LINK_SPLIT.split(str(text or "")):
+        token = part.strip()
+        if token and token not in ("-", "—") and token.lower() not in [t.lower() for t in out]:
+            out.append(token)
+    return out
+
+
+def resolve_linked_peripherals(
+    db: Session, rows: list[tuple[int, Any, Any]],
+) -> dict[int, dict[str, Any]]:
+    """Asset bulk upload: the peripherals named in each row's Linked
+    Peripherals cell. `rows` = [(row index, cell text, the row's Srl No.)].
+    Returns {row index: {"ids": [peripheral ids to link], "problems":
+    [{"value", "reason"}]}} -- a value is not linked when no peripheral (or
+    more than one) matches it, it is scrapped, it is already linked to
+    another asset (not a shared type), or an earlier row of the file takes it."""
+    wanted = [(i, split_linked_text(text), srl) for i, text, srl in rows]
+    wanted = [(i, tokens, srl) for i, tokens, srl in wanted if tokens]
+    if not wanted:
+        return {}
+    by_srl: dict[str, list] = {}
+    by_id: dict[str, Peripheral] = {}
+    for p in db.execute(select(Peripheral)).scalars().all():
+        key = normalize_srl(p.srl)
+        if key:
+            by_srl.setdefault(key, []).append(p)
+        if p.asset_id:
+            by_id[p.asset_id.strip().upper()] = p
+    holders: dict[str, list] = {}
+    for pid, asset in db.execute(
+        select(PeripheralLink.peripheral_id, Asset).join(Asset, Asset.id == PeripheralLink.asset_id)
+    ).all():
+        holders.setdefault(pid, []).append(asset)
+    shared = shared_type_names(db)
+    taken_in_file: dict[str, int] = {}
+    out: dict[int, dict[str, Any]] = {}
+    for index, tokens, row_srl in wanted:
+        ids: list[str] = []
+        problems: list[dict[str, str]] = []
+        for token in tokens:
+            hits = list(by_srl.get(normalize_srl(token) or "", []))
+            by_asset_id = by_id.get(token.upper())
+            if by_asset_id is not None and by_asset_id not in hits:
+                hits.append(by_asset_id)
+            if not hits:
+                problems.append({"value": token, "reason": "no peripheral has this serial number or "
+                                                           "Peripheral ID -- upload the peripherals first"})
+                continue
+            if len(hits) > 1:
+                problems.append({"value": token, "reason": f"{len(hits)} peripherals match it -- use "
+                                                           "the Peripheral ID instead"})
+                continue
+            p = hits[0]
+            if p.is_deleted:
+                problems.append({"value": token, "reason": f"{p.asset_id} is scrapped"})
+                continue
+            if p.id in ids:
+                continue
+            is_shared = is_shared_peripheral(p, shared)
+            on = [a for a in holders.get(p.id, []) if not a.is_deleted]
+            if on and not is_shared:
+                names = ", ".join(a.asset_id or "an asset" for a in on)
+                row_key = normalize_srl(row_srl)
+                same = row_key and any(normalize_srl(a.srl) == row_key for a in on)
+                problems.append({"value": token, "reason": (
+                    f"{p.asset_id} is already linked to {names}"
+                    + (" -- the asset with this row's Srl No. (already in the register)" if same else ""))})
+                continue
+            if p.id in taken_in_file and not is_shared:
+                # (otherRow: the index of that row -- said as a cell by the upload screen)
+                problems.append({"value": token, "otherRow": taken_in_file[p.id],
+                                 "reason": f"{p.asset_id} is also listed on an earlier row of this file"})
+                continue
+            taken_in_file.setdefault(p.id, index)
+            ids.append(p.id)
+        out[index] = {"ids": ids, "problems": problems}
+    return out
+
+
 def ensure_shared_types(db: Session, names) -> list[str]:
     already = db.execute(
         select(func.count()).select_from(AssetType).where(AssetType.is_shared.is_(True))
@@ -2409,6 +2787,7 @@ def bulk_import_assets(
     warnings: list[dict[str, Any]] = []
     imported: list[dict[str, Any]] = []
     accepted: list = []
+    to_link: list[tuple[int, Any, Any, Any]] = []  # assets: (row, Linked Peripherals, srl, asset)
 
     existing_assets = list(db.execute(select(register.model)).scalars().all())
 
@@ -2545,6 +2924,8 @@ def bulk_import_assets(
         accepted.append(asset)
         imported.append(row)
         added += 1
+        if register is ASSETS and split_linked_text(row.get("linkedPeripheralsText")):
+            to_link.append((index, row.get("linkedPeripheralsText"), row.get("srl"), asset))
         if notes:
             warnings.append({"row": index, "reason": "; ".join(notes)})
 
@@ -2555,6 +2936,26 @@ def bulk_import_assets(
         db.flush()
         for asset in accepted:
             record_event(db, asset, EVENT_IMPORTED, username)
+
+    # Assets: the Linked Peripherals column (the backup's, or the Report's)
+    # links those peripherals -- found by serial number or Peripheral ID. One
+    # that cannot be linked (not found, scrapped, already on another asset,
+    # taken by an earlier row) is left out and said on the row's report.
+    if to_link:
+        plan = resolve_linked_peripherals(db, [(i, text, srl) for i, text, srl, _ in to_link])
+        for index, _, _, asset in to_link:
+            found = plan.get(index) or {}
+            if found.get("ids"):
+                link_peripherals(db, asset, found["ids"], username)
+            if found.get("problems"):
+                said = "Linked Peripherals: " + "; ".join(
+                    f"{p['value']} not linked ({p['reason']})" for p in found["problems"])
+                mine = next((w for w in warnings if w["row"] == index), None)
+                if mine is None:
+                    warnings.append({"row": index, "reason": said})
+                else:
+                    mine["reason"] = f"{mine['reason']}; {said}"
+        warnings.sort(key=lambda w: w["row"])
 
     db.commit()
     if accepted_out is not None:

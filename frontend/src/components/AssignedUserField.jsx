@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import api from '../api';
 import { useAssets } from '../context/AssetsContext';
 import {
-  describeSplit, findByName, matchesByName, sameLocation, splitByLocation,
+  assigneesOnly, describeSplit, findByName, matchesByName, sameLocation, splitByLocation,
 } from '../lib/people';
 import PersonPicker from './PersonPicker';
 
@@ -18,7 +18,7 @@ const AssignedUserField = ({
   useEffect(() => {
     let cancelled = false;
     api.get('/users')
-      .then((res) => { if (!cancelled) setPeople(res.data || []); })
+      .then((res) => { if (!cancelled) setPeople(assigneesOnly(res.data)); })
       .catch(() => { if (!cancelled) setPeople([]); });
     return () => { cancelled = true; };
   }, []);

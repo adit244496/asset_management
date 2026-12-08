@@ -167,41 +167,41 @@ const RecordPage = () => {
       </div>
 
       {register !== SOFTWARE && (
-        <div className="panel record-linked">
-          <h2>
-            <Link2 size={15} />
-            {register === ASSET ? 'Linked peripherals' : 'Linked to'}
-            <span className="record-linked-count">{linked.length}</span>
-          </h2>
-          {linked.length === 0 ? (
-            <div className="record-linked-empty">
-              {register === ASSET
-                ? 'Nothing plugged into this asset yet. Scan a mouse, keyboard or dock '
+      <div className="panel record-linked">
+        <h2>
+          <Link2 size={15} />
+          {register === ASSET ? 'Linked peripherals' : 'Linked to'}
+          <span className="record-linked-count">{linked.length}</span>
+        </h2>
+        {linked.length === 0 ? (
+          <div className="record-linked-empty">
+            {register === ASSET
+              ? 'Nothing plugged into this asset yet. Scan a mouse, keyboard or dock '
                 + 'into Link Peripherals when you edit it.'
-                : 'This peripheral is not linked to an asset. Link it from the asset’s '
+              : 'This peripheral is not linked to an asset. Link it from the asset’s '
                 + 'own record.'}
-            </div>
-          ) : (
-            <ul className="record-chips">
-              {linked.map((item) => (
-                <li key={item.id}>
-                  <Link
-                    className="record-chip"
-                    to={`/report/${linkedRegister}/${encodeURIComponent(item.id)}`}
-                  >
-                    <span className="record-chip-id">{item.assetId}</span>
-                    <span className="record-chip-name">
-                      {item.label || item.assetTag || item.model}
-                    </span>
-                    <span className="record-chip-meta">
-                      {[item.type, item.model].filter(Boolean).join(' · ')}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+          </div>
+        ) : (
+          <ul className="record-chips">
+            {linked.map((item) => (
+              <li key={item.id}>
+                <Link
+                  className="record-chip"
+                  to={`/report/${linkedRegister}/${encodeURIComponent(item.id)}`}
+                >
+                  <span className="record-chip-id">{item.assetId}</span>
+                  <span className="record-chip-name">
+                    {item.label || item.assetTag || item.model}
+                  </span>
+                  <span className="record-chip-meta">
+                    {[item.type, item.model].filter(Boolean).join(' · ')}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       )}
 
       {editing && (

@@ -35,7 +35,7 @@ const UntagDialog = ({ peripheral, assetId, statuses, canScrap, onConfirm, onCan
         setExisting(base);
         setComments(reason || '');
       })
-      .catch(() => { })
+      .catch(() => {  })
       .finally(() => { if (live) setLoaded(true); });
     return () => { live = false; };
   }, [peripheral.id]);
@@ -114,6 +114,8 @@ const AssetModal = ({
   const [pendingNotice, setPendingNotice] = useState('');
   const isAssets = register === ASSET;
   const frozen = asset?.pendingApproval;
+  // Updates from an upload wait in Verification: no edits until decided.
+  const queued = asset?.updateWaiting;
   const [linked, setLinked] = useState(() => asset?.linkedPeripherals || []);
   const linkRef = useRef(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -257,6 +259,12 @@ const AssetModal = ({
               Correct it below and press Save &amp; resubmit — it goes back to the verifiers.
             </div>
           )}
+          {queued && !frozen && (
+            <div className="banner banner-info">
+              {queued.fields} change(s) from an upload (by {queued.submittedBy}) are waiting in
+              Verification. It cannot be changed until they are approved or rejected.
+            </div>
+          )}
           {frozen && !pendingNotice && (
             <div className="banner banner-warning">
               Waiting for the IT head to approve its {frozen.kind === 'scrap' ? 'scrapping' : 'sale'}
@@ -329,7 +337,7 @@ const AssetModal = ({
             <>
               <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
               <button type="button" className="btn-primary" onClick={handleSave}
-                disabled={saving || Boolean(frozen)}>
+                disabled={saving || Boolean(frozen) || Boolean(queued)}>
                 {saving ? 'Saving…' : sentBack ? 'Save & resubmit' : 'Save Changes'}
               </button>
             </>

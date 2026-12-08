@@ -5,10 +5,8 @@ export const USER_COLUMNS = [
   { key: 'fullName', header: 'Full Name', aliases: ['full name', 'name', 'employee name', 'person'] },
   { key: 'email', header: 'Email ID', aliases: ['email id', 'email', 'e-mail', 'mail', 'email address'] },
   { key: 'location', header: 'Location', aliases: ['location', 'office', 'work location'] },
-  {
-    key: 'dateOfJoining', header: 'Date of Joining',
-    aliases: ['date of joining', 'doj', 'joining date', 'date joined']
-  },
+  { key: 'dateOfJoining', header: 'Date of Joining',
+    aliases: ['date of joining', 'doj', 'joining date', 'date joined'] },
 ];
 
 export const TEMPLATE_FILENAME = 'user-upload-template.csv';
@@ -64,7 +62,7 @@ export function mapRows(json, { date1904 = false } = {}) {
 export async function parseUserFile(file) {
   const XLSX = await import('xlsx');
   const data = new Uint8Array(await file.arrayBuffer());
-  const wb = XLSX.read(data, readOptions());
+  const wb = XLSX.read(data, readOptions(file.name));
   const sheet = wb.Sheets[wb.SheetNames[0]];
   return mapRows(XLSX.utils.sheet_to_json(sheet, { defval: '', raw: true }), { date1904: uses1904(wb) });
 }

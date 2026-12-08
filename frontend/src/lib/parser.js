@@ -1,4 +1,5 @@
 import { UPLOAD_ONLY_COLUMNS } from './assetTemplate';
+import { parseTypedDate, typedDateProblem } from './dates';
 import { REGISTER_KEYS } from './registers';
 import { COLUMNS, byKey, columnsFor, normalizeHeader } from './schema';
 
@@ -45,9 +46,27 @@ export function uses1904(workbook) {
 }
 
 // Options for XLSX.read: cells keep Excel's day numbers (no cellDates), which
-// toISODate turns into dates without a time-zone shift. A new object each
+// toISODate turns into dates without a time-zone shift. A CSV is read as the
+// text it holds (raw): left to itself the reader takes 05-04-2026 as month
+// first -- 4 May -- so dd-mm-yyyy is read by us instead. A new object each
 // time -- XLSX.read writes into the options it is given.
-export const readOptions = () => ({ type: 'array', cellDates: false });
+export const readOptions = (fileName = '') => ({
+  type: 'array', cellDates: false, ...(/\.csv$/i.test(fileName) ? { raw: true } : {}),
+});
+
+// A date cell of a register upload: a real Excel date (a day number) or
+// text written exactly dd-mm-yyyy. { iso } or { problem } (blank: { iso: '' }).
+export function readUploadDate(value, { date1904 = false } = {}) {
+  if (value === null || value === undefined) return { iso: '' };
+  if (typeof value === 'number' || value instanceof Date) {
+    const iso = toISODate(value, { date1904 });
+    return iso ? { iso } : { problem: `"${value}" is not a date` };
+  }
+  const text = String(value).trim();
+  if (!text || text === '-' || text === '—') return { iso: '' };
+  const iso = parseTypedDate(text);
+  return iso ? { iso } : { problem: typedDateProblem(text) };
+}
 
 export function toISODate(value, { date1904 = false } = {}) {
   if (value === null || value === undefined || value === '') return '';
@@ -95,7 +114,7 @@ export async function parseFile(file) {
     reader.onload = (e) => {
       try {
         const data = new Uint8Array(e.target.result);
-        const wb = XLSX.read(data, readOptions());
+        const wb = XLSX.read(data, readOptions(file.name));
         const date1904 = uses1904(wb);
         const sheetName = wb.SheetNames[0];
         const sheet = wb.Sheets[sheetName];
@@ -103,9 +122,26 @@ export async function parseFile(file) {
         const headerIndex = buildHeaderIndex();
         const unmatched = {};
 
+        // Where things are in the sheet, to name a cell ("C14") in messages:
+        // each field's column letter, and each row's Excel row number.
+        const columnLetters = {};
+        if (sheet && sheet['!ref']) {
+          const range = XLSX.utils.decode_range(sheet['!ref']);
+          for (let c = range.s.c; c <= range.e.c; c += 1) {
+            const cell = sheet[XLSX.utils.encode_cell({ r: range.s.r, c })];
+            const key = cell ? headerIndex[normalizeHeader(cell.v)] : null;
+            if (key && !columnLetters[key]) columnLetters[key] = XLSX.utils.encode_col(c);
+          }
+        }
+        const rowNumbers = [];
+        // Date cells not written as dd-mm-yyyy (nor a real Excel date):
+        // [{ row (index in rows), key, value, reason }] -- the upload stops on them.
+        const dateProblems = [];
+
         const rows = json
           .map((rawRow) => {
             const out = {};
+            const problems = [];
             Object.keys(rawRow).forEach((h) => {
               const norm = normalizeHeader(h);
               const key = headerIndex[norm];
@@ -116,17 +152,32 @@ export async function parseFile(file) {
               const col = columnFor(key);
               const val = rawRow[h];
               if (col.type === 'date') {
-                out[key] = toISODate(val, { date1904 });
+                const read = readUploadDate(val, { date1904 });
+                out[key] = read.iso ?? '';
+                if (read.problem) {
+                  // (the cell's text is kept, so the row is not taken for blank)
+                  out[key] = String(val).trim();
+                  problems.push({ key, value: String(val).trim(), reason: read.problem });
+                }
               } else {
                 out[key] = val === undefined || val === null ? '' : String(val).trim();
               }
             });
-            return out;
+            // (__rowNum__: SheetJS's 0-based sheet row of this line)
+            return { out, problems, excelRow: Number.isInteger(rawRow.__rowNum__) ? rawRow.__rowNum__ + 1 : null };
           })
-          .filter((r) => Object.keys(r).some((k) => r[k]));
+          .filter(({ out }) => Object.keys(out).some((k) => out[k]))
+          .map(({ out, problems, excelRow }, i) => {
+            rowNumbers.push(excelRow ?? i + 2);
+            problems.forEach((p) => dateProblems.push({ row: i, ...p }));
+            return out;
+          });
 
         resolve({
           rows,
+          rowNumbers,
+          columnLetters,
+          dateProblems,
           unmatchedHeaders: Object.keys(unmatched),
           sheetName,
           rawRowCount: json.length,
@@ -137,4 +188,14 @@ export async function parseFile(file) {
     };
     reader.readAsArrayBuffer(file);
   });
+}
+
+// The date problems of a parsed upload, each with its cell ("F7") and the
+// column's label -- for DateProblemsDialog / the update upload.
+export function describeDateProblems(parsed, labelOf = (key) => key) {
+  return (parsed?.dateProblems || []).map((p) => ({
+    ...p,
+    cell: `${parsed.columnLetters?.[p.key] || ''}${parsed.rowNumbers?.[p.row] ?? p.row + 2}`,
+    label: labelOf(p.key),
+  }));
 }

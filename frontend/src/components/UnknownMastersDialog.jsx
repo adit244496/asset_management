@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import api, { errorMessage } from '../api';
+import { useAuth } from '../context/AuthContext';
 import { describeUnknown, rowsAffected } from '../lib/unknownMasters';
 import './UnknownMastersDialog.css';
 
@@ -25,6 +26,8 @@ function codeProblem(code, taken, others) {
    (LAP -> LAP_00001), which can be changed here before importing -- once a
    type is added its abbreviation is fixed. */
 const UnknownMastersDialog = ({ unknown, rows, codesFor = false, onInclude, onReject, onCancel }) => {
+  // Only a superadmin may change the abbreviations; anyone else sees them.
+  const { isSuperadmin: canEditCodes } = useAuth();
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onCancel(); };
     window.addEventListener('keydown', onKey);
@@ -72,7 +75,7 @@ const UnknownMastersDialog = ({ unknown, rows, codesFor = false, onInclude, onRe
 
   const include = () => {
     if (blocked) return;
-    onInclude(Object.fromEntries((codes || []).map((c) => [c.name, c.code])));
+    onInclude(canEditCodes ? Object.fromEntries((codes || []).map((c) => [c.name, c.code])) : null);
   };
 
   const valueList = (group) => (
@@ -107,8 +110,10 @@ const UnknownMastersDialog = ({ unknown, rows, codesFor = false, onInclude, onRe
     return (
       <>
         <p className="unknown-code-lead">
-          Each new type gets an abbreviation that starts its IDs. Change any you like
-          &mdash; once the type is added it cannot be changed.
+          Each new type gets an abbreviation that starts its IDs.
+          {canEditCodes
+            ? ' Change any you like before importing.'
+            : ' Only a superadmin can change them.'}
         </p>
         <table className="unknown-codes">
           <thead>
@@ -126,9 +131,11 @@ const UnknownMastersDialog = ({ unknown, rows, codesFor = false, onInclude, onRe
                     aria-label={`Abbreviation for ${c.name}`}
                     aria-invalid={Boolean(problems[i])}
                     spellCheck={false}
+                    readOnly={!canEditCodes}
+                    title={canEditCodes ? undefined : 'Only a superadmin can change an abbreviation'}
                     onChange={(e) => setCode(i, e.target.value)}
                   />
-                  {c.code !== c.suggested && (
+                  {canEditCodes && c.code !== c.suggested && (
                     <button type="button" className="unknown-code-reset"
                       onClick={() => setCode(i, c.suggested)} title={`Back to ${c.suggested}`}>
                       Reset

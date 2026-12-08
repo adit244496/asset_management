@@ -8,6 +8,7 @@ import AssetModal from '../components/AssetModal';
 import Banner from '../components/Banner';
 import SearchBox from '../components/SearchBox';
 import SecretSerial from '../components/SecretSerial';
+import VerificationUpdates from '../components/VerificationUpdates';
 import { useAssets } from '../context/AssetsContext';
 import { useAuth } from '../context/AuthContext';
 import { formatDate } from '../lib/dates';
@@ -64,9 +65,9 @@ const DecisionModal = ({ kind, row, onClose, onDone }) => {
             <strong>{label}</strong> ({row.assetId}){' '}
             {reject
               ? 'stays in Verification, marked as sent back, with your reason beside it. '
-              + 'Correcting it puts it back in the queue.'
+                + 'Correcting it puts it back in the queue.'
               : 'is removed without ever entering the register. Its history and your reason are '
-              + 'kept in the Activity Log. This cannot be undone.'}
+                + 'kept in the Activity Log. This cannot be undone.'}
           </p>
           <div className="field">
             <label htmlFor="verifyReason">{reject ? 'What needs correcting? *' : 'Reason (optional)'}</label>
@@ -115,6 +116,9 @@ const VerificationPage = () => {
   const [busy, setBusy] = useState(false);
   const [decision, setDecision] = useState(null);
   const [editing, setEditing] = useState(null);
+  // New entries, or updates of saved records from an upload (VerificationUpdates).
+  const [section, setSection] = useState('entries');
+  const [updateCount, setUpdateCount] = useState(0);
 
   const [reloadKey, setReloadKey] = useState(0);
   const load = useCallback(() => setReloadKey((k) => k + 1), []);
@@ -144,6 +148,15 @@ const VerificationPage = () => {
     return () => { live = false; };
   }, [reloadKey, liveTick]);
 
+  // How many uploaded updates wait (the second section's count).
+  useEffect(() => {
+    let live = true;
+    api.get('/verification/count')
+      .then((res) => { if (live) setUpdateCount(res.data?.updates || 0); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [reloadKey, liveTick]);
+
   const counts = useMemo(() => countByState(rows), [rows]);
   const shown = useMemo(
     () => filterWaiting(rows, { state, query, register, who }),
@@ -166,10 +179,8 @@ const VerificationPage = () => {
   const cloneSelected = async () => {
     if (!cloneSource) return;
     // A software's licence key and Windows activation key, if allowed.
-    const cloneValues = {
-      ...cloneAsset(cloneSource, cloneSource.register),
-      ...(await cloneSecrets(cloneSource, cloneSource.register))
-    };
+    const cloneValues = { ...cloneAsset(cloneSource, cloneSource.register),
+      ...(await cloneSecrets(cloneSource, cloneSource.register)) };
     setRegister(cloneSource.register);
     navigate('/data-entry', {
       state: {
@@ -246,224 +257,245 @@ const VerificationPage = () => {
           <h1><ClipboardCheck size={19} /> Verification</h1>
         </div>
 
-        <Banner banner={banner} onDismiss={() => setBanner(null)} />
-
-        <div className="verify-filters">
-          <div className="verify-chips" role="tablist" aria-label="Show">
-            {STATE_FILTERS.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                role="tab"
-                aria-selected={state === f.key}
-                className={`verify-chip${state === f.key ? ' active' : ''}${f.key === REJECTED ? ' is-rejected' : ''}`}
-                onClick={() => setState(f.key)}
-              >
-                {f.label}
-                <span className="verify-chip-count">{(counts[f.key] || 0).toLocaleString('en-IN')}</span>
-              </button>
-            ))}
-          </div>
-          <select value={register} onChange={(e) => setRegisterFilter(e.target.value)} aria-label="Register">
-            <option value="all">Assets and peripherals</option>
-            {REGISTER_LIST.map((reg) => <option key={reg.key} value={reg.key}>{reg.label}</option>)}
-          </select>
-          <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Entered by">
-            {WHO_FILTERS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
-          </select>
-          <SearchBox
-            value={query}
-            onChange={setQuery}
-            placeholder="Search ID, serial, name, who entered it…"
-            label="Search the entries waiting for verification"
-          />
+        <div className="verify-sections" role="tablist" aria-label="What is waiting">
+          <button type="button" role="tab" aria-selected={section === 'entries'}
+            className={`verify-section${section === 'entries' ? ' active' : ''}`}
+            onClick={() => setSection('entries')}>
+            New entries
+            <span className="verify-chip-count">{(rows?.length || 0).toLocaleString('en-IN')}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={section === 'updates'}
+            className={`verify-section${section === 'updates' ? ' active' : ''}`}
+            onClick={() => setSection('updates')}>
+            Updates from uploads
+            <span className="verify-chip-count">{updateCount.toLocaleString('en-IN')}</span>
+          </button>
         </div>
 
-        <div className="verify-bar">
-          <span className="verify-count">{countLine}</span>
-          <div className="verify-actions">
-            {canWrite && (
-              <button
-                type="button"
-                className="btn-secondary verify-btn"
-                onClick={cloneSelected}
-                disabled={busy || !cloneSource}
-                title={cloneSource
-                  ? `Open Data Entry pre-filled from ${cloneSource.assetId}`
-                  : 'Tick exactly one entry to clone it'}
-              >
-                <Copy size={14} /> Clone
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn-primary verify-btn"
-              onClick={() => verify(toVerify)}
-              disabled={busy || !toVerify.length}
-              title={toVerify.length < selectedShown.length
-                ? 'Accept the selected entries you may verify into the register. Your own and '
-                + 'sent-back entries are left as they are.'
-                : 'Accept the selected entries into the register'}
-            >
-              <CheckCheck size={14} />
-              {toVerify.length ? `Verify ${entries(toVerify.length)}` : 'Verify selected'}
-            </button>
-          </div>
-        </div>
+        {section === 'updates' ? (
+          <VerificationUpdates onCount={setUpdateCount} />
+        ) : (
+        <>
+          <Banner banner={banner} onDismiss={() => setBanner(null)} />
 
-        <div className="data-table-wrap verify-table-wrap">
-          <table className="data-table verify-table">
-            <thead>
-              <tr>
-                <th className="verify-check">
-                  <input
-                    type="checkbox"
-                    checked={allShownSelected}
-                    onChange={toggleAll}
-                    disabled={!shownIds.length}
-                    aria-label="Select every entry shown"
-                  />
-                </th>
-                <th>SAP ID</th>
-                <th>Serial Number</th>
-                <th>PO Number</th>
-                <th>Type</th>
-                <th>Model</th>
-                <th>Description</th>
-                <th>Site / Floor</th>
-                <th>Date of Purchase</th>
-                <th className="verify-actions-col">Decide</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((row) => {
-                const rejected = row.verification === REJECTED;
-                const mine = Boolean(row.enteredByYou);
-                const onHold = rejected && !mine;
-                return (
-                  <tr key={`${row.register}-${row.id}`}
-                    {...longPress(row.id, () => toggle(row.id), canPick(row))}
-                    className={[
-                      rejected ? 'verify-row-rejected' : '',
-                      mine ? 'verify-row-mine' : '',
-                      'longpress-row',
-                      canPick(row) && selected.has(row.id) ? 'row-selected' : '',
-                      pressing === row.id ? 'row-pressing' : '',
-                      flash === row.id && selected.has(row.id) ? 'row-flash' : '',
-                    ].filter(Boolean).join(' ')}>
-                    <td className="verify-check">
-                      <input
-                        type="checkbox"
-                        checked={canPick(row) && selected.has(row.id)}
-                        onChange={() => toggle(row.id)}
-                        disabled={!canPick(row)}
-                        title={!canVerifyRow(row)
-                          ? `${canWrite ? 'Tick to clone it. ' : ''}${rejected
-                            ? 'Sent back, so it is on hold until it is corrected'
-                            : 'You entered this, so another verifier has to verify it'}.`
-                          : mine ? 'You entered this — as superadmin you can verify it yourself' : undefined}
-                        aria-label={`Select ${row.assetTag || row.model || row.assetId}`}
-                      />
-                    </td>
-                    <td>{row.sapId || '—'}</td>
-                    <td className="verify-srl">
-                      {String(row.srl ?? '').trim() ? <SecretSerial record={row} /> : '—'}
-                    </td>
-                    <td>{row.poNo || '—'}</td>
-                    <td className="verify-wrap">{row.register === SOFTWARE ? 'SOFTWARE' : (row.type || '—')}</td>
-                    <td className="verify-name verify-wrap">
-                      {row.register === SOFTWARE
-                        ? ([row.assetTag, row.version && `Version ${row.version}`].filter(Boolean).join(' · ') || '—')
-                        : (row.model || '—')}
-                      {rejected && row.verificationNote && (
-                        <div className="verify-note" title={row.verificationNote}>
-                          {mine ? 'Sent back to you' : 'Sent back'}: {row.verificationNote}
-                          {row.verifiedBy ? <span className="verify-note-by"> — {row.verifiedBy}</span> : null}
-                        </div>
-                      )}
-                      {!rejected && row.verificationNote && (
-                        <div className="verify-note is-was" title={row.verificationNote}>
-                          Was sent back: {row.verificationNote}
-                        </div>
-                      )}
-                      {row.renews && (
-                        <div className="verify-note is-renewal"
-                          title={`Verifying overwrites ${row.renews.assetId} with this entry's details; it keeps its Software ID.`}>
-                          Renews expired {row.renews.assetId}
-                          {row.renews.warrantyEnd ? ` (expired ${formatDate(row.renews.warrantyEnd)})` : ''}
-                          {' '}— verifying overwrites it
-                        </div>
-                      )}
-                      {row.renewsLost && (
-                        <div className="verify-note is-was"
-                          title="The expired software it was to renew is gone, was renewed already, or no longer matches its name and serial.">
-                          Was to renew an expired software that no longer matches — joins as a new software
-                        </div>
-                      )}
-                    </td>
-                    <td className="verify-wrap verify-desc">{row.register === SOFTWARE ? '—' : (row.description || '—')}</td>
-                    <td className="verify-wrap">{row.register === SOFTWARE ? (row.vendor || '—')
-                      : joinRecorded([row.site || row.location, row.floor])}</td>
-                    <td className="verify-dop">{row.register === SOFTWARE ? '—' : (formatDate(row.dop) || '—')}</td>
-                    <td className="verify-actions-col">
-                      <div className="verify-row-actions">
-                        {mine && rejected && (
-                          <button type="button" className="verify-act is-verify" disabled={busy}
-                            onClick={() => openEdit(row)} title="Correct it and send it for verification again"
-                            aria-label="Correct and resubmit">
-                            <Pencil size={14} />
-                          </button>
-                        )}
-                        {onHold && (
-                          <span className="verify-waiting-other"
-                            title="It can be verified once whoever entered it has corrected and resubmitted it">
-                            On hold — with {row.createdBy || 'whoever entered it'} for correction
-                          </span>
-                        )}
-                        {canVerifyRow(row) && (
-                          <button type="button" className="verify-act" disabled={busy}
-                            onClick={() => verify([row])}
-                            title={mine ? 'Verify your own entry — accept it into the register'
-                              : 'Verify — accept into the register'}
-                            aria-label="Verify">
-                            <Check size={15} />
-                          </button>
-                        )}
-                        {!rejected && (
-                          <button type="button" className="verify-act" disabled={busy}
-                            onClick={() => openEdit(row)} title="Edit — correct it before verifying"
-                            aria-label="Edit">
-                            <Pencil size={14} />
-                          </button>
-                        )}
-                        {!rejected && !mine && (
-                          <button type="button" className="verify-act" disabled={busy}
-                            onClick={() => setDecision({ kind: 'reject', row })} title="Send back with a reason"
-                            aria-label="Send back">
-                            <X size={15} />
-                          </button>
-                        )}
-                        {canDiscard && (
-                          <button type="button" className="verify-act is-danger" disabled={busy}
-                            onClick={() => setDecision({ kind: 'discard', row })} title="Discard — remove this entry"
-                            aria-label="Discard">
-                            <Trash2 size={14} />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {rows !== null && !shown.length && (
-            <div className="verify-empty">
-              {rows.length ? 'Nothing matches these filters.' : 'All caught up. New entries from Data Entry will appear here.'}
+          <div className="verify-filters">
+            <div className="verify-chips" role="tablist" aria-label="Show">
+              {STATE_FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={state === f.key}
+                  className={`verify-chip${state === f.key ? ' active' : ''}${f.key === REJECTED ? ' is-rejected' : ''}`}
+                  onClick={() => setState(f.key)}
+                >
+                  {f.label}
+                  <span className="verify-chip-count">{(counts[f.key] || 0).toLocaleString('en-IN')}</span>
+                </button>
+              ))}
             </div>
-          )}
-          {rows === null && <div className="verify-empty">Loading&hellip;</div>}
-        </div>
+            <select value={register} onChange={(e) => setRegisterFilter(e.target.value)} aria-label="Register">
+              <option value="all">Assets and peripherals</option>
+              {REGISTER_LIST.map((reg) => <option key={reg.key} value={reg.key}>{reg.label}</option>)}
+            </select>
+            <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Entered by">
+              {WHO_FILTERS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+            </select>
+            <SearchBox
+              value={query}
+              onChange={setQuery}
+              placeholder="Search ID, serial, name, who entered it…"
+              label="Search the entries waiting for verification"
+            />
+          </div>
+
+          <div className="verify-bar">
+            <span className="verify-count">{countLine}</span>
+            <div className="verify-actions">
+              {canWrite && (
+                <button
+                  type="button"
+                  className="btn-secondary verify-btn"
+                  onClick={cloneSelected}
+                  disabled={busy || !cloneSource}
+                  title={cloneSource
+                    ? `Open Data Entry pre-filled from ${cloneSource.assetId}`
+                    : 'Tick exactly one entry to clone it'}
+                >
+                  <Copy size={14} /> Clone
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-primary verify-btn"
+                onClick={() => verify(toVerify)}
+                disabled={busy || !toVerify.length}
+                title={toVerify.length < selectedShown.length
+                  ? 'Accept the selected entries you may verify into the register. Your own and '
+                    + 'sent-back entries are left as they are.'
+                  : 'Accept the selected entries into the register'}
+              >
+                <CheckCheck size={14} />
+                {toVerify.length ? `Verify ${entries(toVerify.length)}` : 'Verify selected'}
+              </button>
+            </div>
+          </div>
+
+          <div className="data-table-wrap verify-table-wrap">
+            <table className="data-table verify-table">
+              <thead>
+                <tr>
+                  <th className="verify-check">
+                    <input
+                      type="checkbox"
+                      checked={allShownSelected}
+                      onChange={toggleAll}
+                      disabled={!shownIds.length}
+                      aria-label="Select every entry shown"
+                    />
+                  </th>
+                  <th>SAP ID</th>
+                  <th>Serial Number</th>
+                  <th>PO Number</th>
+                  <th>Type</th>
+                  <th>Model</th>
+                  <th>Description</th>
+                  <th>Site / Floor</th>
+                  <th>Date of Purchase</th>
+                  <th className="verify-actions-col">Decide</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((row) => {
+                  const rejected = row.verification === REJECTED;
+                  const mine = Boolean(row.enteredByYou);
+                  const onHold = rejected && !mine;
+                  return (
+                    <tr key={`${row.register}-${row.id}`}
+                      {...longPress(row.id, () => toggle(row.id), canPick(row))}
+                      className={[
+                        rejected ? 'verify-row-rejected' : '',
+                        mine ? 'verify-row-mine' : '',
+                        'longpress-row',
+                        canPick(row) && selected.has(row.id) ? 'row-selected' : '',
+                        pressing === row.id ? 'row-pressing' : '',
+                        flash === row.id && selected.has(row.id) ? 'row-flash' : '',
+                      ].filter(Boolean).join(' ')}>
+                      <td className="verify-check">
+                        <input
+                          type="checkbox"
+                          checked={canPick(row) && selected.has(row.id)}
+                          onChange={() => toggle(row.id)}
+                          disabled={!canPick(row)}
+                          title={!canVerifyRow(row)
+                            ? `${canWrite ? 'Tick to clone it. ' : ''}${rejected
+                              ? 'Sent back, so it is on hold until it is corrected'
+                              : 'You entered this, so another verifier has to verify it'}.`
+                            : mine ? 'You entered this — as superadmin you can verify it yourself' : undefined}
+                          aria-label={`Select ${row.assetTag || row.model || row.assetId}`}
+                        />
+                      </td>
+                      <td>{row.sapId || '—'}</td>
+                      <td className="verify-srl">
+                        {String(row.srl ?? '').trim() ? <SecretSerial record={row} /> : '—'}
+                      </td>
+                      <td>{row.poNo || '—'}</td>
+                      <td className="verify-wrap">{row.register === SOFTWARE ? 'SOFTWARE' : (row.type || '—')}</td>
+                      <td className="verify-name verify-wrap">
+                        {row.register === SOFTWARE
+                          ? ([row.assetTag, row.version && `Version ${row.version}`].filter(Boolean).join(' · ') || '—')
+                          : (row.model || '—')}
+                        {rejected && row.verificationNote && (
+                          <div className="verify-note" title={row.verificationNote}>
+                            {mine ? 'Sent back to you' : 'Sent back'}: {row.verificationNote}
+                            {row.verifiedBy ? <span className="verify-note-by"> — {row.verifiedBy}</span> : null}
+                          </div>
+                        )}
+                        {!rejected && row.verificationNote && (
+                          <div className="verify-note is-was" title={row.verificationNote}>
+                            Was sent back: {row.verificationNote}
+                          </div>
+                        )}
+                        {row.renews && (
+                          <div className="verify-note is-renewal"
+                            title={`Verifying overwrites ${row.renews.assetId} with this entry's details; it keeps its Software ID.`}>
+                            Renews expired {row.renews.assetId}
+                            {row.renews.warrantyEnd ? ` (expired ${formatDate(row.renews.warrantyEnd)})` : ''}
+                            {' '}— verifying overwrites it
+                          </div>
+                        )}
+                        {row.renewsLost && (
+                          <div className="verify-note is-was"
+                            title="The expired software it was to renew is gone, was renewed already, or no longer matches its name and serial.">
+                            Was to renew an expired software that no longer matches — joins as a new software
+                          </div>
+                        )}
+                      </td>
+                      <td className="verify-wrap verify-desc">{row.register === SOFTWARE ? '—' : (row.description || '—')}</td>
+                      <td className="verify-wrap">{row.register === SOFTWARE ? (row.vendor || '—')
+                        : joinRecorded([row.site || row.location, row.floor])}</td>
+                      <td className="verify-dop">{row.register === SOFTWARE ? '—' : (formatDate(row.dop) || '—')}</td>
+                      <td className="verify-actions-col">
+                        <div className="verify-row-actions">
+                          {mine && rejected && (
+                            <button type="button" className="verify-act is-verify" disabled={busy}
+                              onClick={() => openEdit(row)} title="Correct it and send it for verification again"
+                              aria-label="Correct and resubmit">
+                              <Pencil size={14} />
+                            </button>
+                          )}
+                          {onHold && (
+                            <span className="verify-waiting-other"
+                              title="It can be verified once whoever entered it has corrected and resubmitted it">
+                              On hold — with {row.createdBy || 'whoever entered it'} for correction
+                            </span>
+                          )}
+                          {canVerifyRow(row) && (
+                            <button type="button" className="verify-act" disabled={busy}
+                              onClick={() => verify([row])}
+                              title={mine ? 'Verify your own entry — accept it into the register'
+                                : 'Verify — accept into the register'}
+                              aria-label="Verify">
+                              <Check size={15} />
+                            </button>
+                          )}
+                          {!rejected && (
+                            <button type="button" className="verify-act" disabled={busy}
+                              onClick={() => openEdit(row)} title="Edit — correct it before verifying"
+                              aria-label="Edit">
+                              <Pencil size={14} />
+                            </button>
+                          )}
+                          {!rejected && !mine && (
+                            <button type="button" className="verify-act" disabled={busy}
+                              onClick={() => setDecision({ kind: 'reject', row })} title="Send back with a reason"
+                              aria-label="Send back">
+                              <X size={15} />
+                            </button>
+                          )}
+                          {canDiscard && (
+                            <button type="button" className="verify-act is-danger" disabled={busy}
+                              onClick={() => setDecision({ kind: 'discard', row })} title="Discard — remove this entry"
+                              aria-label="Discard">
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {rows !== null && !shown.length && (
+              <div className="verify-empty">
+                {rows.length ? 'Nothing matches these filters.' : 'All caught up. New entries from Data Entry will appear here.'}
+              </div>
+            )}
+            {rows === null && <div className="verify-empty">Loading&hellip;</div>}
+          </div>
+        </>
+        )}
       </div>
 
       {decision && (

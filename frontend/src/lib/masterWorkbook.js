@@ -84,7 +84,7 @@ const COLUMN_HEADERS = {
 
 export async function readMasterWorkbook(file, categories) {
   const XLSX = await loadXLSX();
-  const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), readOptions());
+  const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), readOptions(file.name));
   const date1904 = uses1904(wb);
   let users = null;
   const byName = new Map();

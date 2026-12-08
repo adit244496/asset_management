@@ -1,18 +1,21 @@
 import { useCallback, useRef, useState } from 'react';
 import { Download, UploadCloud } from 'lucide-react';
-import { errorMessage } from '../api';
+import api, { errorMessage } from '../api';
 import { useAssets } from '../context/AssetsContext';
 import { useAuth } from '../context/AuthContext';
 import { useMasters } from '../context/MastersContext';
 import { formatIfDate } from '../lib/dates';
 import { exportImportReport, exportTemplate } from '../lib/exporters';
-import { parseFile } from '../lib/parser';
+import { describeDateProblems, parseFile } from '../lib/parser';
 import { ASSET, SOFTWARE } from '../lib/registers';
 import { byKeyFor } from '../lib/schema';
 import { findUnknownMasters } from '../lib/unknownMasters';
 import { notifyVerificationChanged } from '../lib/verification';
 import UnknownMastersDialog from './UnknownMastersDialog';
 import PoReminderDialog from './PoReminderDialog';
+import LinkProblemsDialog from './LinkProblemsDialog';
+import DateProblemsDialog from './DateProblemsDialog';
+import BulkUpdate from './BulkUpdate';
 import './BulkUpload.css';
 
 const PREVIEW_COLUMNS = ['assetTag', 'type', 'model', 'user', 'site', 'status'];
@@ -58,6 +61,9 @@ const BulkUpload = () => {
   const [report, setReport] = useState(null);
   const [unknown, setUnknown] = useState(null);
   const [noPo, setNoPo] = useState(null);
+  const [linkProblems, setLinkProblems] = useState(null);
+  const [dateProblems, setDateProblems] = useState(null);
+  const [mode, setMode] = useState('add');  // superadmin: 'add' | 'update'
 
   const unknownIn = useCallback((rows) => {
     const lists = categoriesFor(register);
@@ -93,6 +99,13 @@ const BulkUpload = () => {
       }
       setParsed(result);
       setStatus(null);
+      // Dates not written as dd-mm-yyyy: said straight away (Import stops on them too).
+      const badDates = describeDateProblems(result, labelOf);
+      if (badDates.length) {
+        setDateProblems(badDates);
+        setStatus({ text: `${badDates.length} date cell(s) in ${file.name} are not in dd-mm-yyyy — `
+          + 'correct them and upload the file again.', kind: 'error' });
+      }
     } catch (err) {
       setStatus({ text: `Could not parse this file: ${err.message}`, kind: 'error' });
       setParsed(null);
@@ -117,8 +130,8 @@ const BulkUpload = () => {
       const skippedNote = result.skipped ? `, skipped ${result.skipped}` : '';
       const accountNote = result.accounts
         ? ` Created ${result.accounts.created.length} user record(s).`
-        + (result.accounts.joiningDatesFilled
-          ? ` Added a joining date to ${result.accounts.joiningDatesFilled} existing one(s).` : '')
+          + (result.accounts.joiningDatesFilled
+            ? ` Added a joining date to ${result.accounts.joiningDatesFilled} existing one(s).` : '')
         : '';
       const added = Object.values(result.unknownMasters || {})
         .reduce((n, values) => n + values.length, 0);
@@ -134,9 +147,9 @@ const BulkUpload = () => {
         : '';
       const where = result.awaitingVerification
         ? `${skippedNote}. They are waiting in Verification`
-        + ` and join the ${meta.one} register once ${isSuperadmin
-          ? 'they are verified — as superadmin you can verify them yourself there'
-          : 'another verifier has checked them'}.`
+          + ` and join the ${meta.one} register once ${isSuperadmin
+            ? 'they are verified — as superadmin you can verify them yourself there'
+            : 'another verifier has checked them'}.`
         : `${skippedNote} into the ${meta.one} register.`;
       setStatus({
         text: `Imported ${result.added} record(s)${where}`
@@ -156,8 +169,54 @@ const BulkUpload = () => {
     }
   };
 
-  const doImport = () => {
+  // Assets: the Linked Peripherals column links those peripherals on import.
+  // Checked first -- values that can't be linked (already on another asset,
+  // not found, ...) are shown by cell; "Upload anyway" skips just those.
+  const cellOf = (index) => `${parsed?.columnLetters?.linkedPeripheralsText || ''}`
+    + `${parsed?.rowNumbers?.[index] ?? index + 2}`;
+  const labelOf = (key) => byKeyFor(key, register)?.label || (key === 'dateOfJoining' ? 'Date of Joining' : key);
+  const doImport = async () => {
     if (!parsed?.rows?.length) return;
+    // Dates must be dd-mm-yyyy (or a real Excel date): nothing is imported
+    // until every such cell is fixed.
+    const badDates = describeDateProblems(parsed, labelOf);
+    if (badDates.length) {
+      setDateProblems(badDates);
+      return;
+    }
+    if (isAssets) {
+      const rows = parsed.rows
+        .map((r, i) => ({ row: i, text: r.linkedPeripheralsText, srl: r.srl }))
+        .filter((r) => String(r.text ?? '').trim());
+      if (rows.length) {
+        let res;
+        setImporting(true);  // (the Import button waits for the check)
+        try {
+          setStatus({ text: 'Checking the Linked Peripherals…', kind: 'info' });
+          res = await api.post('/assets/link-check', { rows });
+          setStatus(null);
+        } catch (err) {
+          setStatus({ text: errorMessage(err, 'Could not check the Linked Peripherals.'), kind: 'error' });
+          return;
+        } finally {
+          setImporting(false);
+        }
+        const problems = (res.data?.problems || []).map((p) => ({
+          ...p,
+          cell: cellOf(p.row),
+          reason: Number.isInteger(p.otherRow) ? `${p.reason} (${cellOf(p.otherRow)})` : p.reason,
+        }));
+        if (problems.length) {
+          setLinkProblems({ problems, linkable: res.data?.linkable || 0 });
+          return;
+        }
+      }
+    }
+    checkPo();
+  };
+
+  const checkPo = () => {
+    setLinkProblems(null);
     const missing = parsed.rows
       .map((row, i) => (String(row.poNo ?? '').trim() ? null
         : [row.srl, row.assetTag, row.model || row.version || row.description]
@@ -203,9 +262,32 @@ const BulkUpload = () => {
     return ` ${headers.length} column(s) in the file didn't match the schema and were ignored: ${shown}${headers.length > 6 ? '…' : ''}`;
   })();
 
+  // Superadmin: also "Update existing records" -- a downloaded register with
+  // cells filled in or corrected, matched by ID (BulkUpdate).
+  const modeSwitch = isSuperadmin && (
+    <div className="bulk-mode" role="group" aria-label="Bulk upload mode">
+      <button type="button" aria-pressed={mode === 'add'} onClick={() => setMode('add')}>
+        Add new records
+      </button>
+      <button type="button" aria-pressed={mode === 'update'} onClick={() => setMode('update')}>
+        Update existing records
+      </button>
+    </div>
+  );
+  if (isSuperadmin && mode === 'update') {
+    return (
+      <div className="panel">
+        <h2>Bulk Upload</h2>
+        {modeSwitch}
+        <BulkUpdate />
+      </div>
+    );
+  }
+
   return (
     <div className="panel">
       <h2>Bulk Upload</h2>
+      {modeSwitch}
 
       <div className="template-row">
         <button type="button" className="btn-secondary template-btn" onClick={handleTemplate}>
@@ -339,10 +421,11 @@ const BulkUpload = () => {
           )}
 
           {report.warnings?.length > 0 && (
-            <details className="import-report-group">
+            <details className="import-report-group"
+              open={report.warnings.some((w) => /Linked Peripherals/.test(w.reason))}>
               <summary>
-                <strong>{report.warnings.length.toLocaleString('en-IN')} row(s) imported with a field cleared</strong>
-                {' '}&mdash; the record is in, one cell was not usable
+                <strong>{report.warnings.length.toLocaleString('en-IN')} row(s) imported with changes</strong>
+                {' '}&mdash; the record is in; a cell was not usable, or a linked peripheral was skipped
               </summary>
               <ul>
                 {report.warnings.slice(0, REPORT_LIMIT).map((w) => (
@@ -397,7 +480,7 @@ const BulkUpload = () => {
                 <option key={c.value} value={c.value}>
                   {register === SOFTWARE && ['srl', 'poNo', 'assetTag'].includes(c.value)
                     ? `Match on ${byKeyFor(c.value, register).label} only`
-                    + (c.value === 'assetTag' ? ' — not unique, can drop licences' : '')
+                      + (c.value === 'assetTag' ? ' — not unique, can drop licences' : '')
                     : c.label}
                 </option>
               ))}
@@ -426,6 +509,19 @@ const BulkUpload = () => {
             {importing ? 'Importing…' : 'Import Records'}
           </button>
         </div>
+      )}
+
+      {dateProblems && (
+        <DateProblemsDialog problems={dateProblems} onClose={() => setDateProblems(null)} />
+      )}
+
+      {linkProblems && (
+        <LinkProblemsDialog
+          problems={linkProblems.problems}
+          linkable={linkProblems.linkable}
+          onContinue={checkPo}
+          onCancel={() => setLinkProblems(null)}
+        />
       )}
 
       {noPo && (

@@ -177,6 +177,25 @@ class PeripheralLink(Base):
     )
 
 
+class PendingUpdate(Base):
+    """Changes to a saved record from an "Update existing records" upload,
+    waiting in Verification (crud.submit_bulk_update). Approved: applied to
+    the record (its History records them) and the row goes; rejected: the
+    row goes. One per record at a time -- the record cannot be edited while
+    it waits."""
+    __tablename__ = "pending_updates"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    register: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    record_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    asset_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # JSON {field: {"old": value when uploaded, "new": value to save}}
+    changes: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    submitted_by: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
 class AssetEvent(Base):
     __tablename__ = "asset_events"
 

@@ -90,8 +90,9 @@ def count_waiting(current_user):
         for_you = sum(1 for i in waiting
                       if _can_verify(i, current_user)
                       or (i.verification == crud.REJECTED and crud.entered_by(i, current_user.username)))
+        updates = crud.count_pending_updates(db)
         return jsonify({"pending": counts[crud.PENDING], "rejected": counts[crud.REJECTED],
-                        "forYou": for_you})
+                        "updates": updates, "forYou": for_you + updates})
 
 
 @bp.route("/verify", methods=["POST"])
@@ -208,3 +209,62 @@ def discard(current_user):
                                           + (f": {reason[:160]!r}" if reason else ""))
         return jsonify({"discarded": was})
 
+
+
+# ---- Updates from an upload ("Update existing records", superadmin) --------
+# Each record's changes wait here; approved, they are saved to the register
+# (its History records them); rejected, they are dropped.
+
+def _ids():
+    data = request.get_json(silent=True) or {}
+    ids = data.get("ids")
+    if not isinstance(ids, list) or not ids or any(not isinstance(i, str) for i in ids):
+        return None, data, (jsonify({"detail": "Choose at least one update."}), 422)
+    if len(ids) > MAX_BATCH:
+        return None, data, (jsonify({"detail": f"At most {MAX_BATCH} at once."}), 422)
+    return ids, data, None
+
+
+@bp.route("/updates", methods=["GET"])
+@token_required
+@require_verify
+def list_updates(current_user):
+    with get_db() as db:
+        items = [crud.pending_update_dict(db, pu, current_user) for pu in crud.list_pending_updates(db)]
+        return jsonify({"items": items, "total": len(items)})
+
+
+@bp.route("/updates/approve", methods=["POST"])
+@token_required
+@require_verify
+def approve_updates(current_user):
+    ids, _, problem = _ids()
+    if problem:
+        return problem
+    with get_db() as db:
+        out = crud.approve_pending_updates(db, ids, current_user.username)
+    if out["approved"]:
+        shown = ", ".join(out["approved"][:20]) + (" …" if len(out["approved"]) > 20 else "")
+        activity.note(target="Verification",
+                      summary=f"Approved uploaded updates of {len(out['approved'])} record(s) "
+                              f"({out['changed']} field(s)): {shown}")
+    return jsonify(out)
+
+
+@bp.route("/updates/reject", methods=["POST"])
+@token_required
+@require_verify
+def reject_updates(current_user):
+    ids, data, problem = _ids()
+    if problem:
+        return problem
+    reason = str(data.get("reason") or "").strip()
+    if not reason:
+        return jsonify({"detail": "Say why the update is rejected."}), 422
+    with get_db() as db:
+        rejected = crud.reject_pending_updates(db, ids, current_user.username, reason[:500])
+    if rejected:
+        activity.note(target="Verification",
+                      summary=f"Rejected uploaded updates of {len(rejected)} record(s): "
+                              f"{', '.join(a or '?' for a in rejected[:20])} -- {reason[:160]!r}")
+    return jsonify({"rejected": rejected})

@@ -25,6 +25,7 @@ function normalizeAsset(raw) {
     'expired',
     'lifecycle',
     'pendingApproval',
+    'updateWaiting',
     'renewsId',
     'renewsAssetId',
     'remindersMuted',

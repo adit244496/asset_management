@@ -6,6 +6,7 @@ export const LINK_LABELS = {
   movedFrom: 'Moved from',
   renewal: 'Renewed with',
   renewalReminder: 'Daily renewal reminder',
+  uploadUpdate: 'Update from an upload',
 };
 
 export const RETIRED_LABELS = {

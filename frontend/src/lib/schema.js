@@ -1,3 +1,4 @@
+import { DATE_FORMAT_HINT, typedDateProblem } from './dates';
 import { isInStock, isInUse } from './inventory';
 import {
   ASSET, PERIPHERAL, REGISTER_KEYS, SOFTWARE, fieldsOf, labelFor, registerOf,
@@ -252,7 +253,8 @@ export function validateAsset(values, {
         ? (registerKey === PERIPHERAL ? 'Letters, numbers, spaces and hyphens only' : 'Letters, numbers and hyphens only')
         : 'No two hyphens in a row';
     } else if (col.type === 'date' && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      errors[col.key] = 'Use dd-mm-yyyy, a real date';
+      // (DateInput passes a typed date on as yyyy-mm-dd only when it is dd-mm-yyyy.)
+      errors[col.key] = typedDateProblem(value) || `Enter the date as ${DATE_FORMAT_HINT}`;
     } else if (col.digits && value && !new RegExp(`^\\d{${col.digits}}$`).test(value)
       && !(original && value === String(original[col.key] ?? '').trim())) {
       errors[col.key] = `Exactly ${col.digits} digits`;

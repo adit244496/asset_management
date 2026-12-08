@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, X } from 'lucide-react';
 import api, { errorMessage } from '../api';
 import { useAssets } from '../context/AssetsContext';
-import { sameLocation, splitByLocation } from '../lib/people';
+import { assigneesOnly, sameLocation, splitByLocation } from '../lib/people';
 import { SEED_OPTIONS } from '../lib/schema';
 import { haystackOf, wordMatch } from '../lib/textSearch';
 import PersonPicker from './PersonPicker';
@@ -38,7 +38,7 @@ const TransferModal = ({
     if (ontoAsset) return undefined;
     let cancelled = false;
     api.get('/users')
-      .then((res) => { if (!cancelled) setPeople(res.data || []); })
+      .then((res) => { if (!cancelled) setPeople(assigneesOnly(res.data)); })
       .catch((err) => {
         if (!cancelled) {
           setPeople([]);
@@ -84,10 +84,8 @@ const TransferModal = ({
     const nextFloor = theirs.length ? theirs[0].floor : (sameLocation(place, location) ? floor : '');
     setLocation(place);
     setFloor(nextFloor);
-    setFilled({
-      name: person.fullName || person.username, location: place,
-      floor: theirs.length ? theirs[0].floor : null
-    });
+    setFilled({ name: person.fullName || person.username, location: place,
+      floor: theirs.length ? theirs[0].floor : null });
   };
 
   const split = useMemo(() => splitByLocation(people, location), [people, location]);
@@ -230,9 +228,9 @@ const TransferModal = ({
                   {assets === null
                     ? 'Loading assets…'
                     : `${assetMatches.length.toLocaleString('en-IN')} asset(s) match` +
-                    (assetMatches.length > ASSET_MATCH_LIMIT
-                      ? ` — showing the first ${ASSET_MATCH_LIMIT}. Type to narrow.`
-                      : '.')}
+                      (assetMatches.length > ASSET_MATCH_LIMIT
+                        ? ` — showing the first ${ASSET_MATCH_LIMIT}. Type to narrow.`
+                        : '.')}
                 </p>
               </div>
 
@@ -251,113 +249,113 @@ const TransferModal = ({
           )}
 
           {!ontoAsset && (
-            <>
-              <div className="field">
-                <label htmlFor="transferLocation">{assign ? 'Location *' : 'Move to *'}</label>
-                <select
-                  id="transferLocation"
-                  className="field-input"
-                  value={location}
-                  onChange={(e) => { setLocation(e.target.value); setUserId(''); setFilled(null); }}
-                >
-                  <option value="">Choose a location&hellip;</option>
-                  {locations.map((v) => <option key={v} value={v}>{v}</option>)}
-                </select>
-              </div>
+          <>
+          <div className="field">
+            <label htmlFor="transferLocation">{assign ? 'Location *' : 'Move to *'}</label>
+            <select
+              id="transferLocation"
+              className="field-input"
+              value={location}
+              onChange={(e) => { setLocation(e.target.value); setUserId(''); setFilled(null); }}
+            >
+              <option value="">Choose a location&hellip;</option>
+              {locations.map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </div>
 
-              <div className="field">
-                <label htmlFor="transferFloor">Floor</label>
-                <select
-                  id="transferFloor"
-                  className="field-input"
-                  value={floor}
-                  onChange={(e) => { setFloor(e.target.value); setFilled(null); }}
-                >
-                  <option value="">&mdash;</option>
-                  {floors.map((v) => <option key={v} value={v}>{v}</option>)}
-                </select>
-              </div>
+          <div className="field">
+            <label htmlFor="transferFloor">Floor</label>
+            <select
+              id="transferFloor"
+              className="field-input"
+              value={floor}
+              onChange={(e) => { setFloor(e.target.value); setFilled(null); }}
+            >
+              <option value="">&mdash;</option>
+              {floors.map((v) => <option key={v} value={v}>{v}</option>)}
+            </select>
+          </div>
 
-              {canAssign && (
-                <div className="field">
-                  <label htmlFor="transferUser">Assign to{assign ? ' *' : ''}</label>
-                  <PersonPicker
-                    id="transferUser"
-                    offered={offered}
-                    elsewhere={showEveryone ? [] : elsewhere}
-                    selected={chosen}
-                    onPick={pickPerson}
-                    disabled={!location}
-                    loading={people === null}
-                    placeholder={!location ? 'Choose a location first'
-                      : assign ? 'Type a name to find them…'
-                        : 'Leave with the current holder — or type a name'}
-                  />
+          {canAssign && (
+            <div className="field">
+              <label htmlFor="transferUser">Assign to{assign ? ' *' : ''}</label>
+              <PersonPicker
+                id="transferUser"
+                offered={offered}
+                elsewhere={showEveryone ? [] : elsewhere}
+                selected={chosen}
+                onPick={pickPerson}
+                disabled={!location}
+                loading={people === null}
+                placeholder={!location ? 'Choose a location first'
+                  : assign ? 'Type a name to find them…'
+                    : 'Leave with the current holder — or type a name'}
+              />
 
-                  {people !== null && location && (
-                    <p className="field-hint">
-                      {here.length === 0
-                        ? `Nobody is recorded at ${location}.`
-                        : `${here.length} ${here.length === 1 ? 'person is' : 'people are'} recorded at ${location}`}
-                      {unknown.length > 0 && `, and ${unknown.length} with no location on file`}.
-                      {' '}
-                      <button
-                        type="button"
-                        className="transfer-widen"
-                        onClick={() => setShowEveryone((v) => !v)}
-                      >
-                        {showEveryone
-                          ? 'Show only people here'
-                          : `Show everyone else (${elsewhere.length})`}
-                      </button>
-                    </p>
-                  )}
-
-                  {filled && chosen && (
-                    <p className="transfer-filled">
-                      Location{filled.floor ? ' and floor' : ''} filled in from {filled.name}&rsquo;s record
-                      {filled.floor ? '' : ' — no floor on file for them there, so choose it'}.
-                    </p>
-                  )}
-
-                  {movingElsewhere && (
-                    <p className="transfer-warning">
-                      {chosen.fullName || chosen.username} is recorded at{' '}
-                      <strong>{chosen.location}</strong>, not {location}. Transferring
-                      anyway will leave their own record unchanged.
-                    </p>
-                  )}
-                </div>
+              {people !== null && location && (
+                <p className="field-hint">
+                  {here.length === 0
+                    ? `Nobody is recorded at ${location}.`
+                    : `${here.length} ${here.length === 1 ? 'person is' : 'people are'} recorded at ${location}`}
+                  {unknown.length > 0 && `, and ${unknown.length} with no location on file`}.
+                  {' '}
+                  <button
+                    type="button"
+                    className="transfer-widen"
+                    onClick={() => setShowEveryone((v) => !v)}
+                  >
+                    {showEveryone
+                      ? 'Show only people here'
+                      : `Show everyone else (${elsewhere.length})`}
+                  </button>
+                </p>
               )}
 
-              {assign && (
-                <div className="field">
-                  <label htmlFor="transferName">Computer / Asset Name *</label>
-                  <input
-                    id="transferName"
-                    className="field-input"
-                    type="text"
-                    autoComplete="off"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="The name it goes out under"
-                  />
-                  <p className="field-hint">
-                    {record?.assetTag
-                      ? 'Keep the name it has, or rename it for its new holder.'
-                      : 'Its old name was cleared when it went into stock.'}
-                  </p>
-                </div>
+              {filled && chosen && (
+                <p className="transfer-filled">
+                  Location{filled.floor ? ' and floor' : ''} filled in from {filled.name}&rsquo;s record
+                  {filled.floor ? '' : ' — no floor on file for them there, so choose it'}.
+                </p>
               )}
 
-              {location && !assign && (
-                <div className="transfer-summary">
-                  <span>{record?.location || '—'}</span>
-                  <ArrowRight size={14} />
-                  <span><strong>{location}</strong>{floor ? ` (${floor})` : ''}</span>
-                </div>
+              {movingElsewhere && (
+                <p className="transfer-warning">
+                  {chosen.fullName || chosen.username} is recorded at{' '}
+                  <strong>{chosen.location}</strong>, not {location}. Transferring
+                  anyway will leave their own record unchanged.
+                </p>
               )}
-            </>
+            </div>
+          )}
+
+          {assign && (
+            <div className="field">
+              <label htmlFor="transferName">Computer / Asset Name *</label>
+              <input
+                id="transferName"
+                className="field-input"
+                type="text"
+                autoComplete="off"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="The name it goes out under"
+              />
+              <p className="field-hint">
+                {record?.assetTag
+                  ? 'Keep the name it has, or rename it for its new holder.'
+                  : 'Its old name was cleared when it went into stock.'}
+              </p>
+            </div>
+          )}
+
+          {location && !assign && (
+            <div className="transfer-summary">
+              <span>{record?.location || '—'}</span>
+              <ArrowRight size={14} />
+              <span><strong>{location}</strong>{floor ? ` (${floor})` : ''}</span>
+            </div>
+          )}
+          </>
           )}
         </div>
 

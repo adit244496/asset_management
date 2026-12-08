@@ -30,6 +30,13 @@ def make_blueprint(register: Register) -> Blueprint:
             for body in bodies:
                 if body["id"] in waiting:
                     body["pendingApproval"] = waiting[body["id"]]
+        # Updates from an upload waiting in Verification: the record cannot be
+        # edited until they are approved or rejected.
+        queued = crud.waiting_updates_map(db, register)
+        if queued:
+            for body in bodies:
+                if body["id"] in queued:
+                    body["updateWaiting"] = queued[body["id"]]
         return bodies
 
     def serialize_many(db, items):
@@ -372,6 +379,8 @@ def make_blueprint(register: Register) -> Blueprint:
             asset = crud.get_asset(db, asset_id, register)
             if asset is None:
                 return jsonify({"detail": f"{Noun} not found"}), 404
+            if crud.update_waiting(db, asset):
+                return jsonify({"detail": [crud.update_waiting_error(asset)], "code": "update_waiting"}), 409
             if crud.expired_locked_for(asset, current_user.role):
                 activity.note(target=asset.asset_id, summary="Refused: edit an expired software")
                 return jsonify({"detail": [crud.expired_edit_error(asset)], "code": "expired"}), 409
@@ -494,6 +503,8 @@ def make_blueprint(register: Register) -> Blueprint:
             refused = waiting_error(asset) or frozen(db, [asset])
             if refused:
                 return refused
+            if crud.update_waiting(db, asset):
+                return jsonify({"detail": [crud.update_waiting_error(asset)], "code": "update_waiting"}), 409
             if is_software:
                 return jsonify({"detail": ["Software has no location or holder to move. "
                                            "Edit the record instead."]}), 422
@@ -1028,6 +1039,61 @@ def make_blueprint(register: Register) -> Blueprint:
                 "normalised": normalised,
             })
 
+    # Update existing records from an uploaded copy of the register (e.g. a
+    # Report download with new fields filled in) -- superadmin only. Matched
+    # by ID; only filled-in cells that differ are taken, nothing is cleared.
+    def bulk_update_rows():
+        data = request.get_json(silent=True) or {}
+        rows = data.get("rows")
+        if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
+            return None, (jsonify({"detail": ["rows must be a list of {row, data}"]}), 422)
+        if len(rows) > 20000:
+            return None, (jsonify({"detail": ["At most 20,000 rows at once."]}), 422)
+        return rows, None
+
+    def bulk_update_body(plan):
+        return {
+            "updates": [{k: u[k] for k in ("row", "assetId", "shown")} for u in plan["updates"]],
+            "problems": plan["problems"],
+            "notHere": plan["notHere"],
+            "unchanged": plan["unchanged"],
+            "changes": sum(len(u["changes"]) for u in plan["updates"]),
+        }
+
+    @bp.route("/bulk-update/preview", methods=["POST"])
+    @token_required
+    @require_superadmin
+    def bulk_update_preview(current_user):
+        activity.dont_record()  # a look, not an action
+        rows, problem = bulk_update_rows()
+        if problem:
+            return problem
+        with get_db() as db:
+            return jsonify(bulk_update_body(crud.plan_bulk_update(db, register, rows)))
+
+    @bp.route("/bulk-update/submit", methods=["POST"])
+    @token_required
+    @require_superadmin
+    def bulk_update_submit(current_user):
+        """The upload's changes go to Verification -- saved to the register
+        only once a verifier approves them (api/verification.py)."""
+        rows, problem = bulk_update_rows()
+        if problem:
+            return problem
+        file_name = str((request.get_json(silent=True) or {}).get("fileName") or "")[:120]
+        with get_db() as db:
+            plan = crud.submit_bulk_update(db, register, rows, current_user.username, file_name)
+        activity.note(
+            target=register.plural,
+            summary=(f"Sent updates of {plan['submitted']} {register.plural} from an uploaded register"
+                     + (f" ({file_name})" if file_name else "")
+                     + f" to Verification: {plan['changed']} field(s), "
+                       f"{len(plan['problems'])} row(s) not sent"),
+        )
+        body = bulk_update_body(plan)
+        body.update({"submitted": plan["submitted"], "changed": plan["changed"]})
+        return jsonify(body)
+
     if is_software:
         @bp.route("/serial-access", methods=["GET"])
         @token_required
@@ -1044,6 +1110,24 @@ def make_blueprint(register: Register) -> Blueprint:
             """May this user see asset prices (eye button, Report download)?"""
             with get_db() as db:
                 return jsonify({"canSee": secret_serials.can_see_price(db, current_user)})
+
+        @bp.route("/link-check", methods=["POST"])
+        @token_required
+        @require_admin
+        def link_check(current_user):
+            """Before an asset bulk upload: the Linked Peripherals values that
+            would not be linked, row by row ({"rows": [{"row", "text", "srl"}]})
+            -- the upload screen shows them by cell, and an upload anyway
+            skips just those."""
+            activity.dont_record()
+            data = request.get_json(silent=True) or {}
+            rows = [r for r in (data.get("rows") or []) if isinstance(r, dict)][:20000]
+            with get_db() as db:
+                plan = crud.resolve_linked_peripherals(
+                    db, [(int(r.get("row") or 0), r.get("text"), r.get("srl")) for r in rows])
+            problems = [{"row": i, **p} for i, found in sorted(plan.items()) for p in found["problems"]]
+            linkable = sum(len(found["ids"]) for found in plan.values())
+            return jsonify({"problems": problems, "linkable": linkable})
 
         @bp.route("/price-totals", methods=["POST"])
         @token_required

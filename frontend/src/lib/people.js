@@ -1,3 +1,11 @@
+import { ASSIGNEE } from './roles';
+
+// The people an asset can be assigned to: accounts with the Assignee profile
+// (names assets are issued to) -- not the app's sign-in accounts.
+export function assigneesOnly(people) {
+  return (people || []).filter((p) => p && p.role === ASSIGNEE);
+}
+
 export function sameLocation(a, b) {
   return (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
 }
