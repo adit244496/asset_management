@@ -6,7 +6,7 @@ import KpiRow from '../components/KpiRow';
 import RegisterToggle from '../components/RegisterToggle';
 import { useAssets } from '../context/AssetsContext';
 import { useTheme } from '../context/ThemeContext';
-import { byKeyFor } from '../lib/schema';
+import { byKeyFor, softwareTotalPrice } from '../lib/schema';
 import {
   AGE_BANDS, AGE_BANDS_COMBINED, COMBINE_FROM_YEARS, ageingSummary, bandDateRange, formatYears,
 } from '../lib/ageing';
@@ -85,10 +85,10 @@ function amountsByFiscalYear(rows, dateKey, amountOf) {
 }
 
 // A software's amount: its price per licence × its quantity (a blank quantity: 1).
+// (The same rule as the Report's Total Price column -- lib/schema.)
 const softwareAmount = (r) => {
-  const price = String(r.price ?? '').trim();
-  if (!price || !Number.isFinite(Number(price))) return null;
-  return Number(price) * (Number.parseInt(r.quantity, 10) || 1);
+  const total = softwareTotalPrice(r);
+  return total === '' ? null : Number(total);
 };
 
 const amountNote = (base, undated, noun) => [
@@ -122,12 +122,14 @@ function computeSoftwareTiles(rows) {
   const dated = rows.filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.warrantyEnd || ''));
   const overdue = dated.filter((r) => r.warrantyEnd < today).length;
   const dueSoon = dated.filter((r) => r.warrantyEnd >= today && r.warrantyEnd <= soon).length;
-  const priced = rows.filter((r) => String(r.price ?? '').trim() !== '' && Number.isFinite(Number(r.price)));
-  // Price per licence × quantity -- as the Total Amount chart.
+  // Licence Value: this financial year's -- the softwares whose Start Date
+  // falls in it (as the Total Amount chart), price per licence × quantity.
+  const thisFy = fiscalYearOf(todayIST());
+  const inThisFy = (r) => softwareAmount(r) !== null && fiscalYearOf(r.startDate) === thisFy;
+  const priced = rows.filter(inThisFy);
   const value = priced.reduce((s, r) => s + softwareAmount(r), 0);
   const vendors = new Set(rows.map((r) => (r.vendor || '').trim().toLowerCase()).filter(Boolean)).size;
   const pct = (n) => (total ? `${Math.round((n / total) * 100)}% of softwares` : '—');
-  const isPriced = (r) => String(r.price ?? '').trim() !== '' && Number.isFinite(Number(r.price));
   return [
     { key: 'total', label: 'Total Softwares', value: fmt(total), sub: seats ? `${fmt(seats)} seats` : undefined,
       match: () => true },
@@ -147,10 +149,11 @@ function computeSoftwareTiles(rows) {
       },
     {
       key: 'value',
-      label: 'Licence Value',
+      label: `Licence Value ${thisFy}`,
       value: priced.length ? rupees(value) : '—',
-      sub: priced.length ? `across ${fmt(priced.length)} with a price` : 'No prices recorded',
-      match: isPriced,
+      sub: priced.length ? `${fmt(priced.length)} started this financial year`
+        : 'None with a price started this financial year',
+      match: inThisFy,
     },
     { key: 'vendors', label: 'Vendors', value: fmt(vendors), match: (r) => Boolean((r.vendor || '').trim()) },
   ];

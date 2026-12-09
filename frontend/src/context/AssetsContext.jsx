@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import api from '../api';
 import { ASSET, PERIPHERAL, REGISTER_KEYS, isRegisterKey, pathOf, registerOf } from '../lib/registers';
 import { REGISTER_TOPICS, topicOfRegister, useLiveEvent } from '../lib/live';
-import { COLUMNS, byKey } from '../lib/schema';
+import { COLUMNS, byKey, softwareTotalPrice } from '../lib/schema';
 import { useAuth } from './AuthContext';
 import { useMasters } from './MastersContext';
 
@@ -15,6 +15,8 @@ function normalizeAsset(raw) {
     rec[col.key] = v === undefined || v === null ? '' : (typeof v === 'string' ? v.trim() : v);
   });
   rec.id = raw?.id;
+  // A software's Total Price: worked out here, never stored.
+  rec.totalPrice = raw?.register === 'software' ? softwareTotalPrice(rec) : '';
   [
     'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'isDeleted', 'register',
     'linkedPeripherals', 'linkedAssets', 'linkedAssetText', 'previousStatus',

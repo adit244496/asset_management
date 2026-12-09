@@ -32,8 +32,9 @@ export const REGISTERS = {
     one: 'software',
     many: 'softwares',
     idPrefix: 'SFT',
-    fields: ['assetTag', 'version', 'status', 'srl', 'quantity', 'poNo',
-      'startDate', 'warrantyEnd', 'price', 'vendor', 'comments', 'misc'],
+    // (Price per License and its Total Price right after Quantity.)
+    fields: ['assetTag', 'version', 'status', 'srl', 'quantity', 'price', 'totalPrice', 'poNo',
+      'startDate', 'warrantyEnd', 'vendor', 'comments', 'misc'],
     labels: {
       assetId: 'Software ID',
       assetTag: 'Software Name',

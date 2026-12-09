@@ -1355,12 +1355,14 @@ const ReportPage = () => {
                       );
                     }
 
-                    if (isSoftware && col.key === 'price') {
+                    // A software's Price per License, and its Total Price (× Quantity,
+                    // worked out as shown -- not stored).
+                    if (isSoftware && (col.key === 'price' || col.key === 'totalPrice')) {
                       return (
                         <td key={col.key} className="num-cell">
-                          {isNotRecorded(row.price)
+                          {isNotRecorded(row[col.key])
                             ? <span className="cell-empty">{NOT_RECORDED}</span>
-                            : formatPrice(row.price)}
+                            : formatPrice(row[col.key])}
                         </td>
                       );
                     }
@@ -1483,6 +1485,14 @@ const ReportPage = () => {
                               title={`Waiting for the IT head's approval -- asked by ${row.pendingApproval.requestedBy}`}
                             >
                               {row.pendingApproval.kind === 'scrap' ? 'Scrap pending' : 'Sale pending'}
+                            </span>
+                          )}
+                          {row.updateWaiting && (
+                            <span
+                              className="pending-approval-tag"
+                              title={`${row.updateWaiting.fields} change(s) from an upload by ${row.updateWaiting.submittedBy} are waiting in Verification`}
+                            >
+                              Update pending
                             </span>
                           )}
                         </td>

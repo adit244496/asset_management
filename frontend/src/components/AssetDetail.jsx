@@ -31,7 +31,9 @@ function renewalNote(asset) {
 
 const RUPEES = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 function showValue(asset, key) {
-  if (key === 'price' && Number.isFinite(Number(asset.price))) return `₹ ${RUPEES.format(Number(asset.price))}`;
+  if ((key === 'price' || key === 'totalPrice') && asset[key] !== '' && Number.isFinite(Number(asset[key]))) {
+    return `₹ ${RUPEES.format(Number(asset[key]))}`;
+  }
   return formatIfDate(asset[key]);
 }
 

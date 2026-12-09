@@ -72,12 +72,26 @@ export const COLUMNS = [
   // users given access (secretFor), and even they see it masked (XXXX) with
   // the eye button.
   { key: 'vendor', label: 'Vendor Name', type: 'text', group: 'procurement', required: false, filterType: 'text', width: 170, onlyIn: [ASSET, SOFTWARE], selectIn: [ASSET], maxLength: 255, headerAliases: ['vendor name', 'vendor', 'vendor / used by', 'used by', 'who uses it', 'supplier', 'vendor or who uses it'] },
+  // A software's Total Price: Price per License × Quantity (a blank Quantity
+  // counts as 1), worked out as it is shown -- never stored (softwareTotalPrice).
+  { key: 'totalPrice', label: 'Total Price', type: 'text', group: 'procurement', required: false, filterType: 'text', sortType: 'number', width: 130, generated: true, onlyIn: SOFTWARE, derivedFrom: 'Price per License × Quantity', headerAliases: ['total price', 'total amount', 'total cost'] },
   { key: 'price', label: 'Price', type: 'text', group: 'procurement', required: false, filterType: 'text', sortType: 'number', width: 130, onlyIn: [ASSET, SOFTWARE], secretFor: [ASSET], maxLength: 50, headerAliases: ['price per license', 'price per licence', 'price', 'cost', 'amount', 'purchase price'] },
 
   { key: 'availability', label: 'Availability', type: 'text', group: 'identification', required: false, filterType: 'select', width: 110, generated: true, derivedFrom: 'Status', headerAliases: ['availability', 'available'] },
 ];
 
 // Whether a column belongs to a register (onlyIn: one register, or a list).
+// A software's Total Price: Price per License × Quantity (a blank Quantity
+// counts as 1, as the Dashboard's licence totals). '' when there is no price.
+// Worked out wherever it is shown -- it is not saved anywhere.
+export function softwareTotalPrice(record) {
+  const price = String(record?.price ?? '').replace(/[\s,₹]/g, '');
+  if (!price || !Number.isFinite(Number(price))) return '';
+  const qty = Number.parseInt(String(record?.quantity ?? '').trim(), 10);
+  const total = Number(price) * (Number.isFinite(qty) && qty > 0 ? qty : 1);
+  return String(Math.round(total * 100) / 100);
+}
+
 export function appliesTo(col, registerKey) {
   if (!col?.onlyIn) return true;
   return Array.isArray(col.onlyIn) ? col.onlyIn.includes(registerKey) : col.onlyIn === registerKey;

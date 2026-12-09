@@ -7,7 +7,9 @@ import { ASSET, PERIPHERAL, SOFTWARE } from '../lib/registers';
 import {
   SERIAL_MASK, isSerialMask, revealSerial, usePriceAccess, useSerialAccess,
 } from '../lib/serialAccess';
-import { WINDOWS_KEY_LENGTH, columnsFor, entryColumnsFor, groupsFor } from '../lib/schema';
+import {
+  WINDOWS_KEY_LENGTH, columnsFor, entryColumnsFor, groupsFor, softwareTotalPrice,
+} from '../lib/schema';
 import AssignedUserField from './AssignedUserField';
 import BarcodeInput from './BarcodeInput';
 import DateInput from './DateInput';
@@ -54,7 +56,7 @@ const AssetForm = ({
   };
   const showSavedSerial = () => showSavedSecret('srl');
   const allColumns = (entering ? entryColumnsFor(reg) : columnsFor(reg)).filter((c) => !hideGenerated || !c.generated
-    || (c.key === 'linkedPeripheralsText' && onLinkChange));
+    || (c.key === 'linkedPeripheralsText' && onLinkChange) || c.key === 'totalPrice');
   const picked = onlyFields
     ? onlyFields.map((key) => allColumns.find((c) => c.key === key)).filter(Boolean)
     : allColumns;
@@ -134,6 +136,23 @@ const AssetForm = ({
           disabled={linkDisabled}
           highlight={linkHighlight}
           onBeforeRemove={onLinkRemove}
+        />
+      );
+    }
+
+    // A software's Total Price: Price per License × Quantity, worked out as
+    // they are typed (shown only -- never saved).
+    if (col.key === 'totalPrice') {
+      const total = softwareTotalPrice(values);
+      return (
+        <input
+          id={id}
+          className="field-input"
+          type="text"
+          value={total ? `₹ ${Number(total).toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : ''}
+          disabled
+          readOnly
+          placeholder="Price per License × Quantity"
         />
       );
     }
