@@ -229,3 +229,67 @@
 .chart-modal-plot {
   position: relative;
 }
+
+/* The full-screen button: an icon in the chart's head. */
+.chart-fullscreen-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color var(--transition-fast), border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.chart-fullscreen-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chart-fullscreen-btn:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}
+
+/* The full-screen view: the chart takes the whole window. */
+.modal-overlay.chart-fullscreen-overlay {
+  padding: 16px;
+}
+
+.modal.chart-fullscreen {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+}
+
+.chart-fullscreen-head {
+  gap: 16px;
+}
+
+.chart-fullscreen-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+}
+
+.chart-fullscreen-tools .chart-legend,
+.chart-fullscreen-tools .chart-headline {
+  margin-left: 0;
+}
+
+.chart-fullscreen-plot {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 4px 22px 18px;
+}

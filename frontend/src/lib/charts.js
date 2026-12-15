@@ -79,6 +79,31 @@ export function otherBucket(rows, key, limit) {
   };
 }
 
+// Numbers written upright above bars (reading bottom to top): the font, the
+// gap between bar and number, and the room a chart needs above its tallest
+// bar for that bar's number.
+const UPRIGHT_LABEL_FONT = "600 10px 'Inter', system-ui, sans-serif";
+const UPRIGHT_LABEL_GAP = 4;
+
+let measureCtx;
+function textWidth(text, font) {
+  if (typeof document === 'undefined') return text.length * 6;
+  measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return text.length * 6;
+  measureCtx.font = font;
+  return Math.ceil(measureCtx.measureText(text).width);
+}
+
+const uprightRoom = (text) => textWidth(text, UPRIGHT_LABEL_FONT) + UPRIGHT_LABEL_GAP + 4;
+
+function drawUpright(ctx, text, x, y) {
+  ctx.save();
+  ctx.translate(x, y - UPRIGHT_LABEL_GAP);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
+}
+
 function barEndLabelPlugin(I) {
   return {
     id: 'barEndLabel',
@@ -329,15 +354,15 @@ function stackTotalPlugin(I) {
       const { ctx } = chart;
       const top = chart.getDatasetMeta(chart.data.datasets.length - 1).data;
       ctx.save();
-      ctx.font = "600 10px 'Inter', system-ui, sans-serif";
+      ctx.font = UPRIGHT_LABEL_FONT;
       ctx.fillStyle = I.primary;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
       chart.data.labels.forEach((_, i) => {
         const total = chart.data.datasets.reduce((s, ds) => s + (ds.data[i] || 0), 0);
         if (!total || !top[i]) return;
         const y = Math.min(...chart.data.datasets.map((_, d) => chart.getDatasetMeta(d).data[i].y));
-        ctx.fillText(total.toLocaleString('en-IN'), top[i].x, y - 3);
+        drawUpright(ctx, total.toLocaleString('en-IN'), top[i].x, y);
       });
       ctx.restore();
     },
@@ -352,6 +377,8 @@ export function buildLifecycleTrend(trend, isDark, onSelect) {
   const surface = isDark ? '#121826' : '#ffffff';
   const topRadius = { topLeft: 4, topRight: 4, bottomLeft: 0, bottomRight: 0 };
   const kinds = ['new', 'replaced'];
+  // Room above the tallest column for its upright total.
+  const tallest = trend.years.reduce((m, _, i) => Math.max(m, (trend.new[i] || 0) + (trend.replaced[i] || 0)), 0);
 
   return clickable({
     type: 'bar',
@@ -383,7 +410,7 @@ export function buildLifecycleTrend(trend, isDark, onSelect) {
       maintainAspectRatio: false,
       animation: { duration: 180 },
       interaction: { mode: 'index', intersect: false },
-      layout: { padding: { top: 16 } },
+      layout: { padding: { top: uprightRoom(tallest.toLocaleString('en-IN')) } },
       plugins: {
         legend: { display: false },
         tooltip: {
@@ -492,6 +519,10 @@ const fullRupees = (n) => `₹ ${(Number(n) || 0).toLocaleString('en-IN', { maxi
 export function buildAmountBar(years, isDark, onSelect, { noun = 'records' } = {}) {
   const I = ink(isDark);
   const hue = isDark ? PALETTE.categoricalDark[2] : PALETTE.categorical[2];
+  // The amounts are written upright above the bars: room above the tallest
+  // bar for its label.
+  const tallest = years.reduce((m, y) => Math.max(m, y.total), 0);
+  const topRoom = uprightRoom(shortRupees(tallest));
   return clickable({
     type: 'bar',
     data: {
@@ -509,7 +540,7 @@ export function buildAmountBar(years, isDark, onSelect, { noun = 'records' } = {
       maintainAspectRatio: false,
       animation: { duration: 180 },
       interaction: { mode: 'index', intersect: false },
-      layout: { padding: { top: 18 } },
+      layout: { padding: { top: topRoom } },
       plugins: {
         legend: { display: false },
         tooltip: {
@@ -538,12 +569,12 @@ export function buildAmountBar(years, isDark, onSelect, { noun = 'records' } = {
       afterDatasetsDraw(chart) {
         const { ctx } = chart;
         ctx.save();
-        ctx.font = "600 10px 'Inter', system-ui, sans-serif";
+        ctx.font = UPRIGHT_LABEL_FONT;
         ctx.fillStyle = I.primary;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
         chart.getDatasetMeta(0).data.forEach((bar, i) => {
-          ctx.fillText(shortRupees(chart.data.datasets[0].data[i]), bar.x, bar.y - 3);
+          drawUpright(ctx, shortRupees(chart.data.datasets[0].data[i]), bar.x, bar.y);
         });
         ctx.restore();
       },

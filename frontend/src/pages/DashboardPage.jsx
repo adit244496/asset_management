@@ -91,6 +91,12 @@ const softwareAmount = (r) => {
   return total === '' ? null : Number(total);
 };
 
+// The Total Amount card's headline: this financial year's amount.
+const thisYearHeadline = (years) => {
+  const fy = fiscalYearOf(todayIST());
+  return { value: shortRupees(years.find((y) => y.fy === fy)?.total || 0), label: `in ${fy}` };
+};
+
 const amountNote = (base, undated, noun) => [
   base,
   undated.count ? `${fmt(undated.count)} ${noun} with an amount but no date left out (${rupees(undated.total)})` : null,
@@ -237,7 +243,7 @@ const SoftwareDashboard = ({ live }) => {
           <ChartCard
             title="Total Amount (by Financial Year)"
             config={amountConfig}
-            headline={amounts.years.length ? { value: shortRupees(amounts.grand), label: 'in all' } : undefined}
+            headline={amounts.years.length ? thisYearHeadline(amounts.years) : undefined}
             empty={amounts.years.length ? undefined : 'No prices with a Start Date yet.'}
             note={amountNote('Price per licence × quantity, by financial year of the Start Date.', amounts.undated, 'softwares')}
           />
@@ -364,7 +370,6 @@ const DashboardPage = () => {
     `${meta.label} bought in ${fy}, with a price`,
     (assetAmounts.years.find((y) => y.fy === fy)?.ids || []).map((id) => ({ id })),
   ), { noun: 'assets' }) : null), [assetAmounts, isDark, openReport, meta.label]);
-  const assetGrand = (assetAmounts?.years || []).reduce((s, y) => s + y.total, 0);
 
   // The "by Age" toggle: everything 3 years old or more in a single bar
   // (remembered on this browser).
@@ -545,12 +550,9 @@ const DashboardPage = () => {
                 <ChartCard
                   title="Total Amount (by Financial Year)"
                   config={assetAmountConfig}
-                  headline={assetAmounts?.years.length ? { value: shortRupees(assetGrand), label: 'in all' } : undefined}
+                  headline={assetAmounts?.years.length ? thisYearHeadline(assetAmounts.years) : undefined}
                   empty={assetAmounts && !assetAmounts.years.length ? 'No prices with a purchase date yet.' : undefined}
-                  note={assetAmounts
-                    ? amountNote('Purchase prices added up by financial year of purchase. Only you and the others given access see this.',
-                      assetAmounts.undated, 'assets')
-                    : 'Loading…'}
+                  note={assetAmounts ? amountNote('', assetAmounts.undated, 'assets') : 'Loading…'}
                 />
               )}
             </div>
