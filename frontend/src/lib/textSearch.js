@@ -5,6 +5,9 @@
 // Several words must appear side by side, in that order, in the same field:
 // "ravi kumar" finds "Ravi Kumar", not Ravi in one field and Kumar in another.
 // (The server's searches follow the same rule: app/search.py.)
+// Exceptions that match from the START of a value instead: the Report page
+// and Master Data, Users included (applyFieldFilter with { prefix: true },
+// lib/fieldFilter).
 
 // Between the fields of a haystack, so a phrase never spans two fields.
 const FIELD_SEP = '\u0001';

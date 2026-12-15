@@ -4,16 +4,28 @@ export const EMPTY_FILTER = Object.freeze({ query: '', fieldKey: '', picks: {}, 
 
 const pickOf = (field, row) => (field.pick ? field.pick(row) : field.get(row));
 
-export function applyFieldFilter(rows, state, fields, allFieldsHaystack) {
+// Capitals and runs of spaces ignored, for a "starts with" comparison.
+const squash = (value) => (value ?? '').toString().toLowerCase().replace(/\s+/g, ' ').trim();
+
+// Options: { prefix: true } matches what was typed against the START of each
+// searchable field, letter by letter ("p" finds "Printer", "HP" does not;
+// "dell lat" finds "Dell Latitude"), like the Report's search bar. Without
+// it, the search matches whole words (lib/textSearch).
+export function applyFieldFilter(rows, state, fields, allFieldsHaystack, { prefix = false } = {}) {
   const { query = '', fieldKey = '', picks = {}, ranges = {} } = state || {};
   const field = fields.find((f) => f.key === fieldKey);
   const terms = searchTerms(query);
+  const typed = squash(query);
+  const searchable = field?.search ? [field] : fields.filter((f) => f.search);
   const picked = fields.filter((f) => f.options && (picks[f.key] || []).length);
   const ranged = fields.filter((f) => f.date && (ranges[f.key]?.from || ranges[f.key]?.to));
-  if (!terms.length && !picked.length && !ranged.length) return rows || [];
+  const hasQuery = prefix ? Boolean(typed) : terms.length > 0;
+  if (!hasQuery && !picked.length && !ranged.length) return rows || [];
 
   return (rows || []).filter((row) => {
-    if (terms.length) {
+    if (hasQuery && prefix) {
+      if (!searchable.some((f) => squash(f.get(row)).startsWith(typed))) return false;
+    } else if (hasQuery) {
       const hay = field?.search ? fold(field.get(row)) : allFieldsHaystack(row);
       if (!matchesAll(hay, terms)) return false;
     }

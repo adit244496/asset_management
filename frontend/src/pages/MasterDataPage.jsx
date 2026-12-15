@@ -360,7 +360,8 @@ const MasterDataPage = ({ initialTab = null }) => {
   ], [spec?.label, isTypes, showShared]);
 
   const shown = useMemo(
-    () => applyFieldFilter(listRows, filter, filterFields, masterHaystack),
+    // Master Data's search matches from the start of a value, letter by letter.
+    () => applyFieldFilter(listRows, filter, filterFields, masterHaystack, { prefix: true }),
     [listRows, filter, filterFields],
   );
   const searching = isFiltering(filter);

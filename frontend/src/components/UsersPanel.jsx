@@ -78,7 +78,9 @@ const UsersPanel = () => {
   ], [users]);
 
   const shown = useMemo(
-    () => applyFieldFilter(users, filter, filterFields, userHaystack),
+    // Like the rest of Master Data, the search matches from the start of a
+    // value, letter by letter.
+    () => applyFieldFilter(users, filter, filterFields, userHaystack, { prefix: true }),
     [users, filter, filterFields],
   );
   const searching = isFiltering(filter);
