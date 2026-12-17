@@ -50,6 +50,29 @@ def renewal_preview(current_user):
         return jsonify(renewals.preview(db))
 
 
+@bp.route("/api/notifications/renewals/send", methods=["POST"])
+@token_required
+@require_superadmin
+def renewal_send(current_user):
+    """Email the daily renewal reminder now, to check it: only to the address
+    given (else the sender's own Email ID), never to the Software group."""
+    from app import renewals
+    data = request.get_json(silent=True) or {}
+    to = mailer.split_addresses(str(data.get("to") or "")) or mailer.split_addresses(current_user.email)
+    with get_db() as db:
+        activity.note(summary=f"Sent a copy of the software renewal email to {', '.join(to) or '(nobody)'}")
+        if not to:
+            return jsonify({"detail": ["Enter the address to send it to -- your account has no Email ID."]}), 422
+        try:
+            sent = renewals.send_copy(db, approvals.get_settings(db), to)
+        except mailer.MailError as exc:
+            return jsonify({"detail": [str(exc)]}), 502
+        if not sent:
+            return jsonify({"detail": ["No software is expired or due for renewal within 30 days, "
+                                       "so there is nothing to send."]}), 422
+        return jsonify({"sent": True, "to": to})
+
+
 @bp.route("/api/notifications/stock", methods=["GET"])
 @token_required
 @require_superadmin

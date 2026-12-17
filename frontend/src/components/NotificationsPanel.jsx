@@ -119,6 +119,8 @@ const NotificationsPanel = () => {
   const [requests, setRequests] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [renewals, setRenewals] = useState(null);
+  const [renewalTo, setRenewalTo] = useState('');
+  const [renewalSending, setRenewalSending] = useState(false);
   const [exporting, setExporting] = useState(null);
   const [stock, setStock] = useState(null);
   const [stockSending, setStockSending] = useState(false);
@@ -153,10 +155,10 @@ const NotificationsPanel = () => {
         .then((res) => {
           if (JSON.stringify(formRef.current) === JSON.stringify(savedForm.current)) showSaved(res.data);
         })
-        .catch(() => { });
-      api.get('/notifications/renewals').then((res) => setRenewals(res.data)).catch(() => { });
+        .catch(() => {  });
+      api.get('/notifications/renewals').then((res) => setRenewals(res.data)).catch(() => {  });
     }
-    api.get('/approvals').then((res) => setRequests(res.data?.items || [])).catch(() => { });
+    api.get('/approvals').then((res) => setRequests(res.data?.items || [])).catch(() => {  });
     loadStock();
   });
 
@@ -230,7 +232,7 @@ const NotificationsPanel = () => {
         try {
           const body = JSON.parse(await err.response.data.text());
           if (body?.detail) text = [].concat(body.detail).join(' ');
-        } catch { }
+        } catch {  }
       }
       setBanner({ text, kind: 'error' });
     } finally {
@@ -257,6 +259,19 @@ const NotificationsPanel = () => {
       setBanner({ text: errorMessage(err, 'The data export could not be sent.'), kind: 'error' });
     } finally {
       setExporting(null);
+    }
+  };
+
+  const sendRenewalNow = async () => {
+    setRenewalSending(true);
+    setBanner(null);
+    try {
+      const res = await api.post('/notifications/renewals/send', { to: renewalTo });
+      setBanner({ text: `Software renewal email sent to ${res.data.to.join(', ')}. Check that inbox.`, kind: 'success' });
+    } catch (err) {
+      setBanner({ text: errorMessage(err, 'The software renewal email could not be sent.'), kind: 'error' });
+    } finally {
+      setRenewalSending(false);
     }
   };
 
@@ -323,7 +338,7 @@ const NotificationsPanel = () => {
         <h3><Users size={15} /> Who is emailed</h3>
         <p className="notify-muted notify-explain">
           Two groups, each receiving the notices about its own records: <strong>Assets &amp;
-            Peripherals</strong>, and <strong>Software</strong>.
+          Peripherals</strong>, and <strong>Software</strong>.
         </p>
 
         <h4 className="notify-group-title">Assets &amp; Peripherals</h4>
@@ -510,6 +525,22 @@ const NotificationsPanel = () => {
               )}
             </div>
           )}
+          <div className="field notify-wide">
+            <label htmlFor="nRenewTo">Check the daily email</label>
+            <div className="notify-inline">
+              <input id="nRenewTo" className="field-input" type="text" value={renewalTo}
+                placeholder="Blank: your own Email ID"
+                onChange={(e) => setRenewalTo(e.target.value)} />
+              <button type="button" className="btn-secondary" onClick={sendRenewalNow}
+                disabled={renewalSending || saving}>
+                <Send size={14} /> {renewalSending ? 'Sending…' : 'Send now'}
+              </button>
+            </div>
+            <p className="field-hint">
+              Sends today’s email, with the real lists, only to this address — not to the software head or
+              {' '}Also inform. The scheduled reminders still go out as usual.
+            </p>
+          </div>
         </Notice>
 
         <Notice icon={PackageMinus} title="Peripheral stock is running low"

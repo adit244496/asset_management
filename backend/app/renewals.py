@@ -76,6 +76,19 @@ def plan(db: Session, today: date) -> dict[str, list[dict]]:
     return out
 
 
+def listed(db: Session, today: date) -> tuple[list[dict], list[dict]]:
+    """What the daily email lists: every expired licence, and every one renewing
+    from today to EARLY_DAYS ahead (whether or not it has had its 30/15-day
+    notice) -- leaving out those whose reminder was stopped."""
+    out = []
+    for item in watched(db):
+        days = _days_left(item, today)
+        if days is not None and days <= EARLY_DAYS and not crud.reminders_muted(item):
+            out.append({"item": item, "days": days, "date": item.warranty_end})
+    out.sort(key=lambda e: (e["days"], (e["item"].asset_tag or "").lower()))
+    return [e for e in out if e["days"] < 0], [e for e in out if e["days"] >= 0]
+
+
 def _when(days: int) -> str:
     if days < 0:
         return f"overdue by {-days} day{'s' if days != -1 else ''}"
@@ -114,10 +127,50 @@ def _table(entries: list[dict]) -> tuple[str, str]:
                               f"<thead><tr>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table>")
 
 
+def _sections(*sections: tuple[str, list[dict]]) -> tuple[str, str]:
+    """One headed table per list, leaving out the empty ones."""
+    texts, tables = [], []
+    for title, entries in sections:
+        if not entries:
+            continue
+        heading = f"{title} ({len(entries)})"
+        text, table = _table(entries)
+        texts.append(f"{heading}\n{text}")
+        tables.append(f"<h3 style='font-size:15px;margin:20px 0 6px'>{html.escape(heading)}</h3>{table}")
+    return "\n\n".join(texts), "".join(tables)
+
+
 def _wrap(body: str) -> str:
     return (f"<div style='font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#111'>{body}"
             "<p style='color:#777;font-size:12px;margin-top:24px'>Sent by IT Asset Engine. "
             "Renew the licence and update its Renewal Date to stop these reminders.</p></div>")
+
+
+def daily_email(db: Session, today: date) -> Optional[tuple[str, str, str]]:
+    """The daily email's subject, text and HTML; None with nothing to list."""
+    expired, soon = listed(db, today)
+    if not expired and not soon:
+        return None
+    text, tables = _sections(("Expired softwares", expired),
+                             (f"Softwares due for renewal within {EARLY_DAYS} days", soon))
+    summary = ", ".join(x for x in (
+        f"{len(expired)} expired" if expired else "",
+        f"{len(soon)} due within {EARLY_DAYS} days" if soon else "") if x)
+    intro = (f"Software licences: {summary}. This reminder is sent every day while a licence is "
+             f"expired or within {DAILY_DAYS} days of renewal, until its Renewal Date is updated.")
+    return (f"Software renewal: {summary}", f"{intro}\n\n{text}",
+            _wrap(f"<p>{html.escape(intro)}</p>{tables}"))
+
+
+def send_copy(db: Session, cfg: NotificationSettings, to: list[str]) -> bool:
+    """Email the daily reminder as it stands now to these addresses only, to check
+    it. Nothing is recorded, so the scheduled reminders still go out as usual.
+    False with nothing to list. Raises mailer.MailError."""
+    mail = daily_email(db, today_ist())
+    if mail is None:
+        return False
+    mailer.send(cfg, to, *mail)
+    return True
 
 
 def _record(db: Session, entries: list[dict], stage: str, today: date, to: list[str]) -> None:
@@ -168,17 +221,10 @@ def send_due(db: Session, cfg: NotificationSettings, today: date) -> list[str]:
             to = it_heads(cfg, SOFTWARE)
             heads = {a.lower() for a in to}
             copy = [a for a in cc if a.lower() not in heads]
-            text, table = _table(daily)
+            subject, text, body = daily_email(db, today)
             n = len(daily)
-            overdue = sum(1 for e in daily if e["days"] < 0)
-            subject = (f"Software renewal: {n} licence{'s' if n != 1 else ''} due within "
-                       f"{DAILY_DAYS} days" + (f" ({overdue} overdue)" if overdue else ""))
-            intro = (f"{n} licence{'s' if n != 1 else ''} {'is' if n == 1 else 'are'} due for renewal "
-                     f"within {DAILY_DAYS} days{f', {overdue} already overdue' if overdue else ''}. "
-                     "This reminder is sent every day until the Renewal Date is updated.")
             try:
-                mailer.send(cfg, to, subject, f"{intro}\n\n{text}",
-                            _wrap(f"<p>{html.escape(intro)}</p>{table}"), cc=copy)
+                mailer.send(cfg, to, subject, text, body, cc=copy)
                 _record(db, daily, STAGE_DAILY, today, to + copy)
                 done.append(f"daily notice for {n} licence(s) to the software head")
                 _log(db, f"Emailed the daily software renewal notice ({n}) to the software head"
